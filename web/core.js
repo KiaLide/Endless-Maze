@@ -1,6 +1,14 @@
 'use strict';
 // ============ 共用工具 ============
-const rnd = Math.random;
+// 可重現的亂數：每一步的結果在選路時就決定，讀檔會得到一樣的結果
+let RNG_S = (Math.random() * 4294967296) >>> 0;
+function rnd() {
+  RNG_S = (RNG_S + 0x6D2B79F5) >>> 0;
+  let t = RNG_S; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+function reseed(s) { RNG_S = s >>> 0; }
+function hashSeed(...xs) { let h = 2166136261 >>> 0; for (const c of xs.join('|')) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; }
 const ri = (a, b) => a + Math.floor(rnd() * (b - a + 1));
 const pick = a => a[Math.floor(rnd() * a.length)];
 const chance = p => rnd() < p;
@@ -8,7 +16,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const sleep = ms => window.__fast ? Promise.resolve() : new Promise(r => setTimeout(r, ms));
 const fmtPct = v => (Math.round(v * 10) / 10).toString().replace(/\.0$/, '');
 
-const STEPS_PER_FLOOR = 10, SHORT_STEPS = 3;
+const STEPS_PER_FLOOR = 8, SHORT_STEPS = 3;
 const CLASSES = DATA.characters.map(c => c.id);
 const CHAR = Object.fromEntries(DATA.characters.map(c => [c.id, c]));
 const CLASS_IDX = Object.fromEntries(CLASSES.map((c, i) => [c, i]));
@@ -21,15 +29,18 @@ const MONS = DATA.monsters.monsters;
 
 function regionIdx(f) { return f > 50 ? 5 : Math.floor((f - 1) / 10); }
 function floorF(f) { return 1 + 0.1 * (f - 1); }
-// 技能解鎖：技能 1 開局就有，技能 2 通過第 5 層、絕招通過第 15 層
-const SKILL_UNLOCK = [0, 5, 15];
+// 技能解鎖：技能 1 開局就有，技能 2 通過第 3 層、絕招通過第 8 層
+const SKILL_UNLOCK = [0, 3, 8];
 function unlockedSkills(f) { return SKILL_UNLOCK.filter(u => f > u).length; }
 const unlockText = i => SKILL_UNLOCK[i] ? `通過第 ${SKILL_UNLOCK[i]} 層解鎖` : '開局就有';
 
 // ============ 遊戲狀態 ============
 let G = null;
-function newGame(name, cls) {
+function newGame(name, cls, daily) {
+  const runSeed = daily ? hashSeed('daily', daily) : (Math.random() * 4294967296) >>> 0;
+  reseed(runSeed);
   G = {
+    runSeed, daily: daily || null, saveTag: runSeed.toString(36) + Date.now().toString(36),
     name, cls, floor: 1, step: 0, gold: 0,
     weapon: {cls, tier: 1, roll: 1},
     armor: {set: 'hp', tier: 1, roll: 1}, acc: null,   // 開局：第 1 階武器＋粗布戰袍
@@ -46,9 +57,25 @@ function newGame(name, cls) {
     lastCastleBoss: null,
     kills: 0, hp: 1,
     seenEv: {},           // 已遇過的事件（同類別遇完才重新洗牌）
+    choiceMap: {},        // 抉擇事件每局重洗：哪些選項這局翻轉好壞
+    steps: 0,
   };
+  G.choiceMap = rollChoiceMap();
   G.hp = maxHp();
 }
+
+// 抉擇事件每局重洗：每個事件三個選項的好壞傾向在選項之間重新打亂（同一局固定）
+function rollChoiceMap() {
+  const m = {};
+  for (const c of CHOICES) {
+    const lean = c.opts.map(o => o[2] ? 1 : 0), sh = lean.slice();
+    for (let i = sh.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [sh[i], sh[j]] = [sh[j], sh[i]]; }
+    const f = lean.map((v, i) => v !== sh[i] ? 1 : 0).join('');
+    if (f !== '000') m[c.id] = f;
+  }
+  return m;
+}
+function choiceFlipped(id, i) { return !!(G.choiceMap && G.choiceMap[id] && G.choiceMap[id][i] === '1'); }
 
 // ============ 能力值 ============
 function weaponStats(w) {
@@ -103,7 +130,7 @@ function setHp(v) { G.hp = clamp(Math.round(v), 0, maxHp()); }
 function healPct(p, isPotion) {
   const s = baseStats();
   let amt = s.hp * p * s.healMul;
-  if (isPotion && G.cls === 'cleric') amt *= 2;   // 聖女被動：藥水效果 ×2
+  if (isPotion && G.cls === 'cleric') amt *= 1.5;   // 聖女被動：藥水效果 ×1.5
   const before = G.hp;
   setHp(G.hp + amt);
   return {healed: G.hp - before, over: Math.max(0, before + amt - s.hp)};
@@ -133,7 +160,7 @@ function itemIcon(id) {
 function itemDesc(id) {
   const it = ITEMS[id];
   if (!it) return '';
-  if (it.category === '回復') return `回復最大生命 ${it.effect.heal_pct}%` + (G && G.cls === 'cleric' ? '（聖女 ×2）' : '');
+  if (it.category === '回復') return `回復最大生命 ${it.effect.heal_pct}%` + (G && G.cls === 'cleric' ? '（聖女加成）' : '');
   if (it.category === '特殊道具') return `${it.effect}（${{battle: '戰鬥中', any: '隨時', explore: '探索時'}[it.use]}）`;
   if (id === '女神之種') return '任選一個屬性 +1 點';
   if (it.category === '永久') return `${STAT_NAMES[it.stat]} 永久 +${it.value}${it.stat === 'crit' || it.stat === 'eva' ? '%' : ''}`;
@@ -205,31 +232,56 @@ function rollItemId(table) {
 // ============ 裝備掉落 ============
 function dropTier(kind) {
   let t = Math.round(G.floor / 2) + ri(-1, 1);
-  if (kind === 'elite' && chance(0.4)) t += 1;
-  if (kind === 'boss') { const r = rnd(); t += r < 0.2 ? 2 : r < 0.7 ? 1 : 0; }
+  if (kind === 'elite') t += 2;   // 精英保底再高 2 階
+  if (kind === 'boss') t += 1;
   return clamp(t, 1, 20);
+}
+// 新武器：第 17 階以上的本職武器有 25% 帶神話詞條（第 20 階必定有）
+function newWeapon(cls, tier) {
+  const w = {cls, tier, roll: rollRoll()};
+  if (cls === G.cls && tier >= 17 && tier < 20 && chance(0.25)) w.myth = 1;
+  return w;
+}
+function ownAccPool() { return ACCS.map((a, i) => i).filter(i => ACCS[i].class_id === G.cls); }
+// 戰鬥的戰利品種類（選路時就決定，按鈕上預告）：weapon / armor / acc / item / none
+function rollLoot(kind) {
+  if (kind === 'boss') return 'boss';
+  const r = rnd() * 100;
+  if (kind === 'elite') return r < 40 ? 'weapon' : r < 80 ? 'armor' : 'acc';   // 精英必定掉本職裝備
+  const t = r < 30 ? 'weapon' : r < 60 ? 'armor' : r < 75 ? 'acc' : 'item';
+  return t !== 'item' && chance(0.5) ? 'none' : t;   // 一般戰鬥只有一半機率掉裝備
 }
 function rollRoll() {
   let lo = 0.85;
   if (G.dropFloor > 0) lo = 1.0;
   return Math.round((lo + rnd() * (1.15 - lo)) * 100) / 100;
 }
-function makeDrop(kind) {
-  if (kind === 'boss') return {type: 'weapon', item: {cls: G.cls, tier: dropTier('boss'), roll: rollRoll()}};
-  let r = rnd() * 100;
-  if (r < 30) {
-    const own = chance(kind === 'elite' ? 0.75 : 0.5);
-    const cls = own ? G.cls : pick(CLASSES.filter(c => c !== G.cls));
-    return {type: 'weapon', item: {cls, tier: dropTier(kind), roll: rollRoll()}};
+function makeDrop(kind, loot) {
+  if (!loot) loot = rollLoot(kind);
+  if (loot === 'boss') {   // 頭目：本職武器（階級 +1），或兩件本職飾品挑一件
+    const pool = ownAccPool().filter(i => !G.acc || G.acc.idx !== i);
+    const a = pick(pool), b = pick(pool.filter(i => i !== a));
+    return {type: 'boss', options: [{type: 'weapon', item: newWeapon(G.cls, dropTier('boss'))},
+      {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}]};
   }
-  if (r < 60) return {type: 'armor', item: {set: pick(ARMOR_SETS), tier: dropTier(kind), roll: rollRoll()}};
-  if (r < 75) {
-    const own = chance(kind === 'elite' ? 0.75 : 0.5);
+  const elite = kind === 'elite';
+  if (loot === 'none') return null;
+  if (loot === 'weapon') {
+    const cls = elite || chance(0.5) ? G.cls : pick(CLASSES.filter(c => c !== G.cls));
+    return {type: 'weapon', item: newWeapon(cls, dropTier(kind))};
+  }
+  if (loot === 'armor') return {type: 'armor', item: {set: pick(ARMOR_SETS), tier: dropTier(kind), roll: rollRoll()}};
+  if (loot === 'acc') {
+    const own = elite || chance(0.5);
     const pool = ACCS.map((a, i) => i).filter(i => own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls);
     return {type: 'acc', item: {idx: pick(pool), roll: rollRoll()}};
   }
-  return {type: 'item', item: rollItemId(kind === 'elite' ? 'elite' : 'normal')};
+  return {type: 'item', item: rollItemId(elite ? 'elite' : 'normal')};
 }
+// 熔煉：吃掉新裝備，讓目前同欄位的裝備數值 +5%，最多到 130%
+const SMELT_MAX = 1.3;
+function canSmelt(type) { const c = G[type === 'acc' ? 'acc' : type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
+function smelt(type) { const c = G[type === 'acc' ? 'acc' : type]; c.roll = Math.min(SMELT_MAX, Math.round((c.roll + 0.05) * 100) / 100); }
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%
 function itemBasePrice(id) {
   const it = ITEMS[id];
@@ -240,8 +292,8 @@ function itemBasePrice(id) {
 }
 function itemSellValue(id) { return Math.max(1, Math.round(itemBasePrice(id) * floorF(G.floor) * 0.4)); }
 function sellValue(type, item) {
-  if (type === 'acc') return Math.round(15 * floorF(G.floor));
-  return item.tier * 3;
+  if (type === 'acc') return Math.round(5 * floorF(G.floor));
+  return item.tier;
 }
 function equipName(type, item) {
   if (type === 'weapon') return WEAPON[item.cls][item.tier - 1].name;
@@ -353,6 +405,7 @@ function applyFx(fx, isBad) {
       }
       case 'removepos': { clearBuffs(b => b.val > 0); G.blockHits = 0; out.text.push('失去所有正面狀態'); break; }
       case 'sethp1': { G.hp = 1; out.text.push('生命降為 1'); break; }
+      case 'dmgcur': { const v = Math.round(G.hp * a * half); setHp(Math.max(1, G.hp - v)); out.text.push(`受到 ${v} 傷害`); break; }
       case 'blockhits': { G.blockHits = Math.max(G.blockHits, a); out.text.push(`擋下接下來的 ${a} 次攻擊`); break; }
       case 'first': { G.next.first = a; out.text.push({player: '下一場戰鬥由你先攻', enemy: '下一場戰鬥由敵人先攻', enemy2: '下一場戰鬥敵人連續先攻兩次'}[a]); break; }
       case 'enemyhp': { G.next.enemyHp = a; out.text.push('下一個敵人生命 −10%'); break; }

@@ -3,6 +3,7 @@ package com.kialide.endlessmaze;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.view.DisplayCutout;
 import android.view.View;
@@ -21,6 +22,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);   // 音量鍵調的是遊戲音量
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#0d0b14"));
         WebSettings s = web.getSettings();
@@ -80,6 +82,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        web.evaluateJavascript("window.AU && AU.pause()", null);   // 切到背景時暫停音訊
         web.onPause();
     }
 
@@ -87,6 +90,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         web.onResume();
+        web.evaluateJavascript("window.AU && AU.resume()", null);
     }
 
     @Override

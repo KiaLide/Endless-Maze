@@ -6,7 +6,7 @@ let B = null;   // 目前戰鬥
 
 // 怪物基礎值與成長（第 1 層標準怪物）
 // 生命、攻擊、防禦：第 1～40 層每層 ×g1；第 41～50 層（裝備已封頂）每層 ×g2；第 51 層起每層 ×g3；速度每層 ×gs
-const MON_CFG = {hp: 50, atk: 4, def: 4, spd: 9, g1: 1.06, g2: 1.03, g3: 1.05, gs: 1.01};
+const MON_CFG = {hp: 50, atk: 5, def: 4, spd: 9, g1: 1.075, g2: 1.03, g3: 1.05, gs: 1.01};
 function monGrowth(f) {
   const C = MON_CFG;
   return Math.pow(C.g1, Math.min(f, 40) - 1) * Math.pow(C.g2, clamp(f - 40, 0, 10)) * Math.pow(C.g3, Math.max(0, f - 50));
@@ -64,7 +64,7 @@ function hpFrac(u) { return u.hp / u.maxHp; }
 const SKILL_POWER = 1.3;    // 技能倍率整體 ×1.3
 const BREAK_DMG = 2.0;      // 破防中受到的傷害
 // 第 20 階神話武器：效果依武器種類決定，不受「非本職 ×0.75」影響
-function mythic(k) { return G.weapon.tier === 20 && G.weapon.cls === k; }
+function mythic(k) { return (G.weapon.tier === 20 || G.weapon.myth) && G.weapon.cls === k; }
 const MYTHIC = {
   swordsman: {name: '終焉', text: '敵人破防中且生命低於 30% 時，攻擊直接處決；頭目不會被處決，改為受到 2 倍傷害。'},
   knight:    {name: '貫天', text: '攻擊永遠用對敵人最有利的傷害類型計算，自動打弱點並削減破防值；效果只有本職的 75%（與附魔相同）。'},
@@ -85,7 +85,8 @@ function comboCap() { return Math.round(comboBase()[1] * (mythic('monk') ? 1.5 :
 function comboPer() { return comboBase()[0]; }
 function addCombo(n = 1) {
   const P = B.P;
-  P.combo = Math.min(comboCap(), P.combo + n);
+  const was = P.combo; P.combo = Math.min(comboCap(), P.combo + n);
+  if (was < comboCap() && P.combo >= comboCap()) AU.sfx('comboMax');
   if (mythic('fencer')) {   // 永恆之舞：連擊每累積「基本上限的一半」多行動一次（5／10／20）
     const step = comboBase()[1] / 2, before = P.dance; P.dance += n;
     if (Math.floor(P.dance / step) > Math.floor(before / step)) { P.extraAct = true; UI.log('永恆之舞！你將再行動一次'); }
@@ -93,13 +94,16 @@ function addCombo(n = 1) {
 }
 function comboBreak() {
   const P = B.P; if (!P.combo) return;
+  if (P.combo >= 3) { UI.float(B.E, '連擊中斷', 'resist'); UI.comboBreak && UI.comboBreak(); }
   P.combo = mythic('monk') ? Math.floor(P.combo / 2) : 0;
 }
 // 世界樹、終焉等的回復
 function mythicHeal(P, why) { if (mythic('ranger')) { UI.log(`世界樹的祝福（${why}）`); healUnit(P, P.maxHp * 0.1); } }
 
+// 疲勞：同一場戰鬥從第 13 個行動起，雙方造成的傷害每個行動再 +15%
+function fatigueMul() { return B && B.P ? 1 + 0.15 * Math.max(0, B.P.turns - 12) : 1; }
 function atkOf(u) {
-  let a = u.atk * (1 + stSum(u, 'atkMod'));
+  let a = u.atk * (1 + stSum(u, 'atkMod')) * fatigueMul();
   if (u.isP) {
     if (G.cls === 'swordsman' && hpFrac(u) > 0.5) a *= 1.1;
   } else {
@@ -136,7 +140,7 @@ function evaOf(u) {
 }
 
 // ---------- 開始戰鬥 ----------
-async function startBattle(kind) {
+async function startBattle(kind, loot) {
   const m = pickMonster(kind === 'strong' ? 'normal' : kind);
   const ms = monsterStats(m, G.floor, kind);
   const bs = baseStats();
@@ -155,7 +159,7 @@ async function startBattle(kind) {
     E.maxHp = E.hp = Math.max(E.hp, Math.round(P.maxHp * E.fx.mirror * 3));
   }
   if (G.next.enemyHp) E.hp = E.maxHp = Math.round(E.maxHp * (1 + G.next.enemyHp / 100));
-  B = {P, E, kind, over: false, result: null, summonsE: [], summonP: null, skillHalf: G.next.skill === 'cdhalf'};
+  B = {P, E, kind, loot, over: false, result: null, summonsE: [], summonP: null, skillHalf: G.next.skill === 'cdhalf'};
   // 先攻相關
   if (G.next.first === 'player') P.gauge = 100;
   if (G.next.first === 'enemy' || G.next.first === 'enemy2') E.gauge = 100;
@@ -269,6 +273,7 @@ function healUnit(u, amt) {
 async function dealRaw(u, d, label, cls) {
   if (u.isP) d = applyTakenMods(u, d);
   u.hp = Math.max(0, u.hp - Math.round(d));
+  if (u.isP && d > 0 && B) B.cause = label;
   UI.float(u, Math.round(d), cls || 'dmg'); UI.log(`${u.name}受到${label} ${Math.round(d)} 傷害`);
   if (u.isP) { u.noDmgTurns = 0; if (hasAcc('龍紋腰帶')) u.dragonStack = 0; painStore(Math.round(d)); }
   await checkDeathAsync(u);
@@ -277,7 +282,6 @@ function painStore(d) { if (d > 0 && mythic('witch') && B.E.hp > 0) B.E.pain.pus
 // commit = false 時只計算不改狀態（給意圖預告用）；noShield 時不經過護盾
 function applyTakenMods(P, d, commit = true, noShield = false) {
   if (G.cls === 'knight') d *= 0.85;
-  if (G.cls === 'wizard') d *= 1.1;
   if (stHas(P, 'guard')) {   // 防禦姿態；城塞之心改為架盾 −75%，擋下的量累積成下一擊的追加傷害
     const f = hasAcc('城塞之心') ? 0.5 - 0.25 * accScale() : 0.5;
     if (hasAcc('城塞之心') && commit) P.bulwark += d * (1 - f);
@@ -355,7 +359,7 @@ function typeMul() {
 function doBreak(E) {
   E.breakV = 0; E.charging = false; E.intent = null;
   stDel(E, 'freeze'); stAdd(E, 'broken', 1, 999);
-  UI.float(E, '破防！', 'crit'); UI.log(`${E.name}被打出破綻！跳過下一次行動，受到傷害 ×${BREAK_DMG}`);
+  UI.float(E, '破防！', 'brk'); UI.breakFx && UI.breakFx(); UI.log(`${E.name}被打出破綻！跳過下一次行動，受到傷害 ×${BREAK_DMG}`);
   mythicHeal(B.P, '破防');
 }
 // 打斷蓄力（巨人腕環、流星箭羽）：一般與精英暈眩 1 回合，頭目只取消
@@ -404,11 +408,13 @@ async function pHit(mult, o = {}) {
     }
   }
   const cleave = mythic('berserker');
+  const wasBroken = stHas(E, 'broken');
   if (!stHas(E, 'broken')) {
     let red = 0;
-    if ((tm > 1 || cleave) && !P.breakDone) { P.breakDone = true; red += cleave && tm > 1 ? 2 : 1; }
+    if ((tm > 1 || cleave) && !P.breakDone) { P.breakDone = true; red += cleave && tm > 1 ? 2 : 1; if (tm > 1) UI.weakHit && UI.weakHit(); }
+    if (o.skill && !P.skillBreakDone) { P.skillBreakDone = true; red += 1; }   // 任何技能命中也削減 1 點（打中弱點合計 2 點）
     if (P.vetBreak) { P.vetBreak = false; red += accOwn() ? 2 : 1; UI.log('老兵的反擊撼動了敵人的架勢！'); }   // 老兵勳章：不必打弱點
-    if (red) { E.breakV -= red; if (E.breakV <= 0) doBreak(E); }
+    if (red) { E.breakV -= red; if (E.breakV <= 0) doBreak(E); else AU.sfx('crack', {left: E.breakV}); }
   }
   addCombo(1);   // 每打中一段就累積連擊
   if (mythic('rogue') && P.voidG < 40) {   // 噬時：偷行動條
@@ -424,10 +430,15 @@ async function pHit(mult, o = {}) {
   d = Math.max(r.dmg > 0 ? 1 : 0, Math.round(d));
   if (execute) { d = Math.max(d, E.hp); UI.log(`終焉之誓！${E.name}被處決了`); }
   E.hp = Math.max(0, E.hp - d);
-  UI.float(E, d, r.crit ? 'crit' : 'dmg'); UI.hitEnemy(r.crit);
+  // 飄字：一般白、弱點橘▲、抗性灰▼、爆擊黃!、破防紫
+  const nowBroken = !wasBroken && stHas(E, 'broken');
+  const fcls = nowBroken ? 'brk' : r.crit ? 'crit' : tm > 1 ? 'weak' : tm < 1 ? 'resist' : 'dmg';
+  UI.float(E, `${d}${tm > 1 ? '▲' : tm < 1 ? '▼' : ''}${r.crit ? '!' : ''}`, fcls);
+  AU.sfx('hit', {combo: P.combo, weak: tm > 1, resist: tm < 1, crit: r.crit});
+  await UI.hitEnemy(r.crit, nowBroken ? 2 : (r.crit || tm > 1) ? 1 : 0);
   // 吸血
   let ls = 0;
-  if (G.cls === 'witch') ls += 0.08;
+  if (G.cls === 'witch') ls += 0.05;
   if (o.lifesteal) ls += o.lifesteal;
   if (hasAcc('不死圖騰') && stHas(P, 'rage')) ls += undyingSteal();
   if (ls > 0) {
@@ -489,6 +500,7 @@ const GUARD_INFO = {
 };
 async function doGuard() {
   const {P} = B, kind = guardKind(), info = GUARD_INFO[kind];
+  AU.sfx('guard');
   for (let i = 0; i < 3; i++) if (P.cds[i] > 0) P.cds[i]--;
   switch (kind) {
     case 'mikiri': stAdd(P, 'guard', 1, 999); stAdd(P, 'mikiriStance', 1, 999); break;
@@ -521,7 +533,7 @@ async function playerTurn() {
   }
   if (B.over) return;
   P.noDmgTurns++;
-  P.landed = false; P.breakDone = false; P.enchDotDone = false; P.voidG = 0;
+  P.landed = false; P.breakDone = false; P.skillBreakDone = false; P.enchDotDone = false; P.voidG = 0;
   const echo = P.echo; P.echo = null;
   if (act.type === 'attack') await normalAttack();
   else if (act.type === 'skill') await useSkill(act.idx);
@@ -530,7 +542,7 @@ async function playerTurn() {
   // 騎兵號角：速度比敵人快時，第一次行動附帶衝鋒，敵人行動條 −50
   if (P.turns === 1 && hasAcc('騎兵號角') && act.type !== 'guard' && spdOf(P) > spdOf(B.E) && !B.over) { B.E.gauge -= 50 * accScale(); UI.log('衝鋒！敵人的行動被延後了'); }
   // 創世：上一回合的技能以 1/3 威力回響
-  if (echo != null && !B.over) { P.landed = false; P.breakDone = false; await useSkill(echo, true); }
+  if (echo != null && !B.over) { P.landed = false; P.breakDone = false; P.skillBreakDone = false; await useSkill(echo, true); }
   // 召喚物追擊
   if (!B.over && B.summonP && B.summonP.turns > 0) {
     B.summonP.turns--;
@@ -661,9 +673,9 @@ async function skillBody(i, pw) {
     case 'berserker2': await multiHit(5 + (hasAcc('暴風腰帶') ? 1 : 0), 0.8, {lifesteal: 0.2 * s}); break;
     case 'cleric0': { await pHit(1.3, o); healUnit(P, P.maxHp * 0.08 * s * baseStats().healMul); break; }
     case 'cleric1': {
-      const h = healUnit(P, P.maxHp * 0.4 * s * baseStats().healMul);
+      const h = healUnit(P, P.maxHp * 0.3 * s * baseStats().healMul);
       P.st = P.st.filter(x => !['poison', 'burn', 'slow'].includes(x.k) && !(x.k.endsWith('Mod') && x.v < 0));
-      if (hasAcc('聖盾徽章') && !echo) stAdd(P, 'shield', Math.round(P.maxHp * 0.4 * 0.5), 999);
+      if (hasAcc('聖盾徽章') && !echo) stAdd(P, 'shield', Math.round(P.maxHp * 0.3 * 0.5), 999);
       UI.float(P, '淨化', 'status'); break;
     }
     case 'cleric2': await pHit(3.5, o); stAdd(P, 'hot', 0.08 * s, 3); break;
@@ -673,7 +685,7 @@ async function skillBody(i, pw) {
       const rose = hasAcc('薔薇胸針') && !echo ? 1 + 0.2 * P.roseStacks : 1; if (!echo) P.roseStacks = 0;
       await multiHit(4, 0.7 * rose); if (!B.over) await pHit(1.2 * rose, {...o, forceCrit: true}); break;
     }
-    case 'witch0': await pHit(1.3, {...o, lifesteal: 0.5 * s}); break;
+    case 'witch0': await pHit(1.3, {...o, lifesteal: 0.3 * s}); break;
     case 'witch1': {
       stAdd(E, 'atkMod', -0.25 * s, 3, {curse: true}); stAdd(E, 'defMod', -0.25 * s, 3, {curse: true});
       if (!echo) { stAdd(E, 'cursed', 1, 3); E.cursed = true; } UI.float(E, '詛咒', 'status'); break;
@@ -717,7 +729,7 @@ async function useItemInBattle(idx) {
   UI.log(`${G.name}使用了${id}`);
   if (it.category === '回復') {
     let amt = P.maxHp * it.effect.heal_pct / 100 * baseStats().healMul;
-    if (G.cls === 'cleric') amt *= 2;
+    if (G.cls === 'cleric') amt *= 1.5;
     const over = amt - (P.maxHp - P.hp);
     healUnit(P, amt);
     if (over > 0 && hasAcc('天使之羽')) {   // 溢出的回復變成守護天使：每 20% 最大生命擋下一次攻擊
@@ -764,7 +776,7 @@ async function useItemInBattle(idx) {
 // ---------- 敵人意圖：事先決定下一次行動並顯示給玩家 ----------
 // 週期性特殊技能：精英與頭目第一次行動就發動，之後每 n 次行動一次；一般怪物第 n 次才發動
 function onCycle(E, n, t) { return E.rank === '基本' ? t % n === 0 : (t - 1) % n === 0; }
-function chargeChance(E) { return E.rank === '頭目' ? 0.25 : E.rank === '精英' ? 0.2 : 0.15; }
+function chargeChance(E) { return E.rank === '頭目' ? 0.25 : E.rank === '精英' ? 0.2 : 0.25; }   // 一般怪從第 2 次行動起 25%
 // 依回合數與蓄力狀態擲出一個意圖（不含依血量觸發的自爆、喝藥）
 function rollIntent(E, t, charging) {
   const fx = E.fx;
@@ -856,6 +868,7 @@ function estText(m, hits = 1, o = {}) {
   if ((o.heavy || o.special) && oathReady()) return '0，守誓之盾擋下';
   let total = estOne(m, o) * n;
   const sh = stGet(P, 'shield'); if (sh) total = Math.max(0, total - sh.v);
+  if (B._est != null) B._est += total;
   return `約 ${Math.max(blk ? 0 : 1, Math.round(total))}${blk ? `，${blk}擋下第一下` : ''}${sh ? '，護盾吸收後' : ''}`;
 }
 function estHit(m) { return Math.max(1, Math.round(estOne(m))); }
@@ -864,6 +877,7 @@ function intentInfo() {
   if (B && stHas(B.E, 'freeze')) return {text: '凍結／暈眩中：跳過下一次行動', warn: false};
   const it = B && B.E.intent; if (!it) return null;
   let t, warn = false;
+  B._est = 0;
   switch (it.k) {
     case 'attack': t = `攻擊${it.hits > 1 ? ` ${it.hits} 連擊` : ''}（${estText(it.m, it.hits)}）`; break;
     case 'charge':
@@ -884,7 +898,11 @@ function intentInfo() {
   const mons = B.summonsE.filter(x => x.turns > 0);
   if (mons.length) { const d = defOf(B.P); t += `＋手下攻擊（約 ${Math.round(mons.reduce((a, x) => a + applyTakenMods(B.P, atkOf(E) * x.mul * (1 - d / (d + 50)), false), 0))}）`; }
   if (mythic('ranger') && B.E.future.length) t += '　→ ' + B.E.future.map(intentShort).join(' → ');
-  return {text: t, warn};
+  // 致命預警：預估傷害大於等於目前生命變紅、大於等於一半變黃
+  const est = B._est; B._est = null;
+  const lvl = est >= B.P.hp ? 'lethal' : est >= B.P.hp / 2 ? 'danger' : '';
+  if (lvl === 'lethal') t = '致命　' + t;
+  return {text: t, warn, lvl};
 }
 function intentShort(it) {
   const m = {attack: it.hits > 1 ? '連擊' : '攻擊', charge: '蓄力', heavy: '重擊', special: '強力攻擊', boom: '自爆', potion: '喝藥', heal: '回復', shield: '護盾',
@@ -914,7 +932,7 @@ async function enemyAct() {
   // 自爆
   if (it.k === 'boom') {
     UI.log(`${E.name}自爆了！`);
-    await eHit(fx.selfDestruct[1], {sure: true});
+    await eHit(fx.selfDestruct[1], {sure: true, boom: true});
     E.hp = 0; E.selfDestructed = true; await checkDeathAsync(E); turnEnd(E); return;
   }
   // 喝藥
@@ -935,7 +953,7 @@ async function enemyAct() {
   if (it.k === 'charge' && stHas(E, 'cursed') && hasAcc('咒術人偶')) {
     UI.log(`${E.name}想蓄力，卻被詛咒反噬！`); await dealRaw(E, Math.round(atkOf(P) * accScale()), '詛咒反噬', 'dmg');
   } else if (it.k === 'charge') {
-    E.charging = true; UI.enemySpecial(); UI.float(E, '蓄力', 'status'); UI.log(`${E.name}正在蓄力……`); await sleep(400);
+    E.charging = true; UI.enemySpecial(); AU.sfx('charge'); UI.float(E, '蓄力', 'status'); UI.log(`${E.name}正在蓄力……`); await sleep(400);
   } else if (it.k === 'heavy') {
     E.charging = false; UI.enemySpecial(); UI.log(`${E.name}釋放了蓄力重擊！`); await eHit(it.m, {heavy: true});
   } else if (it.k === 'rand') {
@@ -1021,10 +1039,16 @@ async function eHit(mult, o = {}) {
   if (big && oathReady()) { oathHit = true; d = 0; UI.float(P, '完全擋下', 'status'); UI.log('守誓之盾擋下了這一擊！'); }
   else {
     if (big && hasAcc('鐵布衫')) { d *= 1 - 0.5 * accScale(); E.gauge -= 50; UI.log('鐵布衫硬吃下來，反震延後了敵人的行動'); }
+    // 完美防禦：防禦中擋下蓄力重擊或強力攻擊，傷害改為 −75%，並削減敵人破防值 1
+    if (big && stHas(P, 'guard') && !hasAcc('城塞之心')) {
+      d *= 0.5; UI.float(P, '完美防禦', 'status'); UI.log('完美防禦！');
+      if (!stHas(E, 'broken')) { E.breakV -= 1; if (E.breakV <= 0) doBreak(E); }
+    }
     d = applyTakenMods(P, d);
   }
   d = Math.round(d);
   P.hp = Math.max(0, P.hp - d);
+  if (d > 0) B.cause = o.boom ? '自爆' : o.heavy ? '蓄力重擊' : o.special ? '強力攻擊' : '攻擊';
   painStore(d);
   if (d > 0 && G.cls === 'knight') P.vg = Math.min(3, (P.vg || 0) + 1);   // 重甲守護：被打中累積反擊架勢
   if (d > 0 && stHas(P, 'wall') && P.hp > 0 && !B.over) { UI.log('鋼鐵壁壘反擊！'); await pHit(0.6, {sure: true, noVg: true}); }
@@ -1040,7 +1064,7 @@ async function eHit(mult, o = {}) {
   }
   if (oathHit && !B.over) { UI.log('守誓反擊！'); await pHit(1.5 * accScale(), {sure: true}); }
   P.noDmgTurns = 0; if (hasAcc('龍紋腰帶')) P.dragonStack = 0;
-  UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer();
+  UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer(d / P.maxHp, o.heavy || o.boom);
   if (E.fx.lifesteal) healUnit(E, d * E.fx.lifesteal);
   // 命中後的附加效果
   const oh = E.fx.onHit || {};
@@ -1075,7 +1099,7 @@ async function checkDeathAsync(u) {
     u.revived = true; u.hp = Math.max(1, Math.round(u.maxHp * u.fx.revive));
     UI.log(`${u.name}再次站了起來！`); UI.float(u, '復活', 'heal'); await sleep(500); return;
   }
-  B.over = true; B.result = 'win';
+  B.over = true; B.result = 'win'; AU.sfx('enemyDie');
   if (u.fx.explodeDeath) { UI.log(`${u.name}爆炸了！`); const d = Math.round(u.atk * u.fx.explodeDeath); B.P.hp = Math.max(1, B.P.hp - d); UI.float(B.P, d, 'dmg'); }
   if (hasAcc('暴風腰帶')) healUnit(B.P, B.P.maxHp * 0.1 * accScale());
 }
@@ -1096,9 +1120,12 @@ async function finishBattle() {
   const gold = Math.round(base * F * (0.8 + rnd() * 0.4) * baseStats().goldMul * (B.lucky ? 2 : 1)) + E.stolen;
   G.gold += gold;
   const dropKind = E.rank === '頭目' ? 'boss' : E.rank === '精英' ? 'elite' : 'normal';
-  const drops = [makeDrop(dropKind)];
-  if (B.lucky) drops.forEach(d => { if (d.item && d.item.tier) d.item.tier = Math.min(20, d.item.tier + 1); });
-  if (E.fx.extraDrop) drops.push(makeDrop('normal'));
+  const drops = [makeDrop(dropKind, B.loot)].filter(Boolean);
+  const bumpTier = it => { if (it && it.tier) it.tier = Math.min(20, it.tier + 1); };
+  if (B.lucky) drops.forEach(d => d.type === 'boss' ? d.options.forEach(o => bumpTier(o.item)) : bumpTier(d.item));
+  if (E.fx.extraDrop) { const x = makeDrop('normal'); if (x) drops.push(x); }
+  // 精英戰：另有 50% 機率得到一顆隨機永久之種
+  if (dropKind === 'elite' && chance(0.5)) drops.push({type: 'item', item: SEED_NAMES[pick(['hp', 'atk', 'def', 'spd', 'crit', 'eva'])]});
   // 狩獵護符：精英、頭目必定多掉珍品道具；一般戰鬥 25% 多掉常見道具
   if (hasAcc('狩獵護符')) {
     if (E.rank !== '基本') { if (chance(accScale())) drops.push({type: 'item', item: rollSpecial('珍品')}); }

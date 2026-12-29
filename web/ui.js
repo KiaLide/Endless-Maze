@@ -5,6 +5,25 @@ const $$ = s => [...document.querySelectorAll(s)];
 const RARITY_COLOR = {'普通': '#b9b3a6', '優良': '#6cc36a', '稀有': '#5aa2ff', '史詩': '#b47aff', '傳說': '#ffa530', '神話': '#ff5a78'};
 let ATLAS = null, AW = 1024, AH = 512;
 
+let _mfc = null;
+function monFlashCanvas(w, h) {
+  if (!_mfc) _mfc = document.createElement('canvas');
+  if (_mfc.width < Math.ceil(w)) _mfc.width = Math.ceil(w);
+  if (_mfc.height < Math.ceil(h)) _mfc.height = Math.ceil(h);
+  return _mfc;
+}
+// 震動：設定裡可關閉
+function vib(ms) { try { if (SETTINGS.vibrate && navigator.vibrate) navigator.vibrate(ms); } catch (e) {} }
+// 探索曲：依地區；古堡每 10 層升半音、加速 2%，最多 4 次
+const REGION_TRACK = ['forest', 'waterway', 'lava', 'frost', 'abyss', 'castle'];
+function exploreMusic(layer = 0) {
+  if (!G) return;
+  const r = regionIdx(G.floor), n = r === 5 ? Math.min(4, Math.floor((G.floor - 51) / 10)) : 0;
+  AU.music(REGION_TRACK[r], {layer, shift: n, tempo: 1 + 0.02 * n});
+}
+// 第一次點擊畫面時開啟聲音（瀏覽器規定）
+document.addEventListener('pointerdown', () => { const first = !AU.on; AU.start(); if (first && !G) AU.music('title'); }, {capture: true});
+document.addEventListener('keydown', () => { const first = !AU.on; AU.start(); if (first && !G) AU.music('title'); }, {capture: true});
 function spr(key, scale = 2, frame = 0, extra = '') {
   const a = DATA.atlas[key]; if (!a) return '';
   let [x, y, w, h] = a;
@@ -28,12 +47,12 @@ const SKILL_BRIEF = {
   berserker0: '沉重的一擊。', berserker1: '數回合內攻擊大增、防禦下降。', berserker2: '連續旋轉劈砍，並吸取生命。',
   cleric0: '聖光攻擊並回復少量生命。', cleric1: '大量回復並解除負面狀態。', cleric2: '強力的神聖一擊，之後數回合持續回復。',
   fencer0: '快速突刺，有機會追加一擊。', fencer1: '數回合內閃避提升，閃避成功時反擊。', fencer2: '華麗的連續突刺，最後一擊必定爆擊。',
-  witch0: '攻擊並吸取大量生命。', witch1: '數回合內降低敵人的攻擊與防禦。', witch2: '重擊並召喚深淵魔物協助攻擊數回合。',
+  witch0: '攻擊並吸取生命。', witch1: '數回合內降低敵人的攻擊與防禦。', witch2: '重擊並召喚深淵魔物協助攻擊數回合。',
   ranger0: '精準射擊，必定命中。', ranger1: '射擊並讓敵人長時間中毒。', ranger2: '大量箭矢連續落下。',
   monk0: '快速的多段連打。', monk1: '回復生命並在數回合內提升防禦。', monk2: '一陣百裂拳後接上昇龍收尾。',
 };
 // 第 20 階神話武器的特殊效果說明（不受非本職影響）
-function mythicLine(it, tag = 'p') { if (it.tier !== 20) return ''; const m = MYTHIC[it.cls]; return `<${tag} class="affix">神話・${m.name}：${m.text}（不受非本職影響）</${tag}>`; }
+function mythicLine(it, tag = 'p') { if (it.tier !== 20 && !it.myth) return ''; const m = MYTHIC[it.cls]; return `<${tag} class="affix">神話・${m.name}：${m.text}（不受非本職影響）</${tag}>`; }
 // 狀態說明（只寫效果，不寫數值）
 const TIPS = {
   poison: '中毒：每回合開始時受到毒傷害。', burn: '灼燒：每回合開始時受到火焰傷害。', freeze: '凍結／暈眩：跳過下一次行動。',
@@ -180,10 +199,19 @@ function fitView() {
 }
 function show(id) { $$('.screen').forEach(s => s.hidden = s.id !== id); if (id === 'scr-game') requestAnimationFrame(fitView); }
 let toastT = 0;
+// 自動消失的橫幅（過層、解鎖）；點一下可以提早關掉
+async function flashBanner(html, ms = 1500, cls = '') {
+  const b = $('#banner'); if (!b) return;
+  b.innerHTML = html; b.className = 'flash-banner ' + cls; b.hidden = false;
+  if (window.__fast) { b.hidden = true; return; }
+  await new Promise(res => { const t = setTimeout(res, ms); b.onclick = () => { clearTimeout(t); res(); }; });
+  b.hidden = true;
+}
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 1800); }
 
 // ---------- 通用視窗 ----------
-let modalResolve = null;
+let modalResolve = null, modalLockUntil = 0;
+const modalLocked = () => Date.now() < modalLockUntil;
 // opts.cancel：點視窗外、返回鍵、Esc 時回傳的值（沒給就不能這樣關閉）；opts.tapOut = false 時只有返回鍵、Esc 能關
 let modalCancel = null;
 function modal(html, buttons = [], cls = '', opts = {}) {
@@ -194,9 +222,10 @@ function modal(html, buttons = [], cls = '', opts = {}) {
   modalCancel = 'cancel' in opts ? {v: opts.cancel, tap: opts.tapOut !== false} : null;
   return new Promise(res => {
     modalResolve = v => { m.hidden = true; modalResolve = null; modalCancel = null; res(v); };
+    modalLockUntil = window.__fast ? 0 : Date.now() + 400;   // 視窗出現後 0.4 秒內不接受點擊，避免誤按
     buttons.forEach(([label, val, style]) => {
       const b = document.createElement('button'); b.className = 'btn ' + (style || ''); b.textContent = label;
-      b.onclick = () => modalResolve(val); bar.appendChild(b);
+      b.onclick = () => { if (!modalLocked()) { AU.sfx('tap'); modalResolve(val); } }; bar.appendChild(b);
     });
     m.hidden = false;
     const first = bar.querySelector('button'); if (first) first.focus({preventScroll: true});
@@ -204,7 +233,7 @@ function modal(html, buttons = [], cls = '', opts = {}) {
 }
 
 function cancelModal(byTap) {
-  if (!modalResolve || !modalCancel || (byTap && !modalCancel.tap)) return false;
+  if (!modalResolve || !modalCancel || (byTap && !modalCancel.tap) || (byTap && modalLocked())) return false;
   modalResolve(modalCancel.v); return true;
 }
 // 點視窗外（半透明背景）關閉
@@ -274,7 +303,8 @@ function renderView() {
     const sx = (dirX - plX) * rowDist / W * 2, sy = (dirY - plY) * rowDist / W * 2;
     let fx = cam.x + rowDist * (dirX - plX), fy = cam.y + rowDist * (dirY - plY);
     const tex = isFloor ? T.floor : T.ceil, avg = isFloor ? T.floorAvg : T.ceilAvg;
-    const s = shade(rowDist, isFloor ? 1 : 0.45);
+    // 天花板越往上越暗，畫面重心落在中間
+    const s = shade(rowDist, isFloor ? 1 : 0.45) * (isFloor ? 1 : 0.55 + 0.45 * (y / horizon));
     const m = clamp((rowDist - 1.5) / 2.5, 0, 1); // 越遠越接近平均色，避免條紋
     for (let x = 0; x < W; x++) {
       const tx = (Math.floor(fx * 32) & 31), ty = (Math.floor(fy * 32) & 31);
@@ -308,7 +338,9 @@ function renderView() {
     for (let y = Math.max(0, top); y < Math.min(H, bot); y++) {
       const ty = Math.floor((y - top) / lh * 32) & 31;
       const ti = (ty * 32 + tx) * 4, i = (y * W + x) * 4;
-      d[i] = T.wall[ti] * s + T.fog[0] * (1 - s); d[i + 1] = T.wall[ti + 1] * s + T.fog[1] * (1 - s); d[i + 2] = T.wall[ti + 2] * s + T.fog[2] * (1 - s);
+      // 牆面降低一點飽和度，讓怪物與道具比背景搶眼
+      const wr = T.wall[ti], wg = T.wall[ti + 1], wb = T.wall[ti + 2], gy = (wr + wg + wb) / 3 * 0.2;
+      d[i] = (wr * 0.8 + gy) * s + T.fog[0] * (1 - s); d[i + 1] = (wg * 0.8 + gy) * s + T.fog[1] * (1 - s); d[i + 2] = (wb * 0.8 + gy) * s + T.fog[2] * (1 - s);
     }
   }
   // 受擊時畫面泛紅
@@ -324,10 +356,35 @@ function renderView() {
     vctx.save();
     vctx.globalAlpha = 1 - scene.monDead;
     vctx.fillStyle = 'rgba(0,0,0,.45)'; vctx.beginPath(); vctx.ellipse(W / 2, horizon + 46, dw * 0.36, 5, 0, 0, Math.PI * 2); vctx.fill();
-    vctx.drawImage(ATLAS, x, y, w, h, Math.round(sx), Math.round(sy), dw, dh);
-    if (scene.monFlash > 0) {
-      vctx.globalCompositeOperation = 'source-atop'; vctx.globalAlpha = scene.monFlash * 0.8;
-      vctx.fillStyle = '#fff'; vctx.fillRect(sx, sy, dw, dh);
+    // 怪物先畫到離屏畫布：狀態染色、受擊白閃都只染怪物本身，不會蓋到牆
+    const E = B && B.E;
+    const oc = monFlashCanvas(dw + 4, dh + 4), oc2 = oc.getContext('2d');
+    oc2.setTransform(1, 0, 0, 1, 0, 0); oc2.clearRect(0, 0, oc.width, oc.height); oc2.imageSmoothingEnabled = false;
+    oc2.globalCompositeOperation = 'source-over'; oc2.globalAlpha = 1; oc2.drawImage(ATLAS, x, y, w, h, 2, 2, dw, dh);
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 200);
+    const tint = !E ? null : stHas(E, 'broken') ? ['#b070ff', 0.3 + 0.2 * pulse] : stHas(E, 'freeze') ? ['#7fd4ff', 0.45] : stHas(E, 'burn') ? ['#ff7a2a', 0.18 + 0.12 * pulse] : stHas(E, 'poison') ? ['#7ee04a', 0.18 + 0.12 * pulse] : null;
+    oc2.globalCompositeOperation = 'source-atop';
+    if (tint) { oc2.globalAlpha = tint[1]; oc2.fillStyle = tint[0]; oc2.fillRect(0, 0, dw + 4, dh + 4); }
+    if (scene.monFlash > 0) { oc2.globalAlpha = scene.monFlash * 0.85; oc2.fillStyle = '#fff'; oc2.fillRect(0, 0, dw + 4, dh + 4); }
+    oc2.globalAlpha = 1; oc2.globalCompositeOperation = 'source-over';
+    const ox = Math.round(sx) - 2, oy = Math.round(sy) - 2, ow = Math.ceil(dw) + 4, oh = Math.ceil(dh) + 4;
+    // 1px 黑色外框；精英紅框、頭目金框
+    vctx.save(); vctx.filter = 'brightness(0)';
+    for (const [ddx, ddy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) vctx.drawImage(oc, 0, 0, ow, oh, ox + ddx, oy + ddy, ow, oh);
+    vctx.restore();
+    if (E && (E.rank === '精英' || E.rank === '頭目')) { vctx.shadowColor = E.rank === '頭目' ? '#ffcc33' : '#ff3b3b'; vctx.shadowBlur = 10 + 4 * pulse; }
+    vctx.drawImage(oc, 0, 0, ow, oh, ox, oy, ow, oh);
+    vctx.shadowBlur = 0;
+    // 護盾：一圈半透明的藍光
+    if (E && stHas(E, 'shield')) { vctx.globalAlpha = 0.25 + 0.1 * pulse; vctx.strokeStyle = '#8fd0ff'; vctx.lineWidth = 2; vctx.beginPath(); vctx.ellipse(W / 2, sy + dh / 2, dw * 0.55, dh * 0.55, 0, 0, Math.PI * 2); vctx.stroke(); vctx.globalAlpha = 1 - scene.monDead; }
+    // 破防：紫色光圈往外擴散
+    if (scene.breakFx > 0) { const k = 1 - scene.breakFx; vctx.globalAlpha = scene.breakFx; vctx.strokeStyle = '#c58bff'; vctx.lineWidth = 3; vctx.beginPath(); vctx.ellipse(W / 2, sy + dh / 2, dw * (0.4 + k * 0.6), dh * (0.4 + k * 0.6), 0, 0, Math.PI * 2); vctx.stroke(); vctx.globalAlpha = 1 - scene.monDead; }
+    // 連擊數：寫在怪物腳下，累積到上限的 25／50／75／100% 時越來越大
+    if (B && B.P && B.P.combo > 0 && !B.over) {
+      const cap = comboCap(), f = B.P.combo / cap, lv = f >= 1 ? 3 : f >= 0.75 ? 2 : f >= 0.5 ? 1 : 0;
+      const fs = [11, 13, 15, 18][lv], col = ['#e8e4d8', '#ffd34a', '#ff9a3c', '#ff5a5a'][lv];
+      vctx.font = `700 ${fs}px sans-serif`; vctx.textAlign = 'center'; vctx.lineWidth = 3; vctx.strokeStyle = '#000';
+      const t = `${B.P.combo} 連擊`; vctx.strokeText(t, W / 2, horizon + 62); vctx.fillStyle = col; vctx.fillText(t, W / 2, horizon + 62);
     }
     vctx.restore();
   }
@@ -336,14 +393,49 @@ function renderView() {
     const s = 1.6, dw = w * s, dh = h * s, sx = (W - dw) / 2, sy = horizon + 40 - dh + Math.sin(performance.now() / 300) * 2;
     vctx.save(); vctx.globalAlpha = 0.35 + 0.15 * Math.sin(performance.now() / 250);
     vctx.fillStyle = '#ffe9a8'; vctx.beginPath(); vctx.ellipse(W / 2, horizon + 40, 22, 6, 0, 0, Math.PI * 2); vctx.fill(); vctx.restore();
+    if (scene.evTone === 'down') { vctx.save(); vctx.filter = 'grayscale(0.7) brightness(0.7) sepia(0.4) hue-rotate(-40deg)'; }
     vctx.drawImage(ATLAS, x, y, w, h, Math.round(sx), Math.round(sy), dw, dh);
+    if (scene.evTone === 'down') vctx.restore();
   }
-  // 第一人稱武器（握在右下角）
+  // 路線盡頭的光：依三條路的種類顯示顏色（戰鬥紅、精英深紅、事件金、抉擇藍、暗商綠、頭目紫）
+  if (G && !B && $('#scr-game').dataset.mode === 'explore' && G.routes && cam.fade === 0) {
+    const col = {battle: '255,90,70', elite: '220,30,40', event: '255,210,90', choice: '110,170,255', shop: '110,220,140', boss: '190,110,255'};
+    const pos = {l: 0.12, f: 0.5, r: 0.88}, a = 0.22 + 0.08 * Math.sin(performance.now() / 400);
+    for (const d of ['l', 'f', 'r']) {
+      const t = G.routes[d]; if (!t) continue;
+      const gx = W * pos[d], gr = d === 'f' ? 26 : 34, gg = vctx.createRadialGradient(gx, horizon, 0, gx, horizon, gr);
+      gg.addColorStop(0, `rgba(${col[t]},${a})`); gg.addColorStop(1, `rgba(${col[t]},0)`);
+      vctx.fillStyle = gg; vctx.fillRect(gx - gr, horizon - gr, gr * 2, gr * 2);
+    }
+  }
+  // 第一人稱武器（握在右下角）：揮擊分 4 格（舉起、揮下、收勢、回位），高階武器有稀有度光暈
   if (G) {
     const [x, y] = DATA.atlas['wstrip:' + G.weapon.cls];
-    const k = scene.wpnKick;
-    const s = 2.4, sx = W - 70 - k * 18 + Math.cos(cam.bob) * 3, sy = H - 62 - k * 22 + Math.abs(Math.sin(cam.bob)) * 4;
-    vctx.drawImage(ATLAS, x + (G.weapon.tier - 1) * 32, y, 32, 32, Math.round(sx), Math.round(sy), 32 * s, 32 * s);
+    const wk = G.weapon.cls + G.weapon.tier + (G.weapon.myth ? 'm' : '');
+    if (scene.lastWpn && scene.lastWpn !== wk && (G.weapon.tier >= 13 || G.weapon.myth)) scene.inspect = 1;
+    scene.lastWpn = wk;
+    const k = scene.wpnKick, s = 2.4, sz = 32 * s;
+    const ang = k > 0.75 ? -0.35 : k > 0.5 ? 0.55 : k > 0.25 ? 0.85 : k > 0 ? 0.3 : 0;
+    let sx = W - 70 + Math.cos(cam.bob) * 3 - (k > 0.25 && k <= 0.75 ? 26 : 0), sy = H - 62 + Math.abs(Math.sin(cam.bob)) * 4 - (k > 0.75 ? 10 : 0);
+    let rot = ang;
+    if (scene.inspect > 0) {   // 換上高階武器時舉到畫面中間端詳一下
+      const t = scene.inspect, lift = Math.sin(Math.min(1, (1 - t) * 3) * Math.PI / 2) * (t > 0.2 ? 1 : t / 0.2);
+      sx += (W / 2 - sz / 2 - sx) * lift; sy += (H / 2 - sz / 2 - sy) * lift; rot = -0.6 * lift + Math.sin(performance.now() / 300) * 0.08 * lift;
+    }
+    const tier = G.weapon.tier, glow = (tier >= 20 || G.weapon.myth) ? '#ffcc33' : tier >= 13 ? '#b070ff' : tier >= 7 ? '#5fa8ff' : null;
+    vctx.save();
+    vctx.translate(Math.round(sx) + sz * 0.15, Math.round(sy) + sz * 0.85); vctx.rotate(rot);
+    if (glow) { vctx.shadowColor = glow; vctx.shadowBlur = 8 + 4 * Math.sin(performance.now() / 350); }
+    vctx.drawImage(ATLAS, x + (tier - 1) * 32, y, 32, 32, -sz * 0.15, -sz * 0.85, sz, sz);
+    vctx.restore();
+  }
+  // 久戰：超過 12 回合，畫面邊緣泛紅並越來越明顯
+  if (B && B.P && B.P.turns > 12 && !B.over) {
+    const k = Math.min(1, (B.P.turns - 12) / 8) * (0.7 + 0.3 * Math.sin(performance.now() / 300));
+    const g = vctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.7);
+    g.addColorStop(0, 'rgba(200,20,20,0)'); g.addColorStop(1, `rgba(200,20,20,${0.45 * k})`);
+    vctx.fillStyle = g; vctx.fillRect(0, 0, W, H);
+    if (B.P.turns === 13) hintOnce('fatigue', '戰鬥拖太久了，雙方的攻擊都會越來越痛');
   }
   if (cam.fade > 0) { vctx.fillStyle = `rgba(6,5,10,${cam.fade})`; vctx.fillRect(0, 0, W, H); }
 }
@@ -354,7 +446,8 @@ function loop() {
 function decay() {
   scene.monShake = Math.max(0, scene.monShake - 0.08); scene.monFlash = Math.max(0, scene.monFlash - 0.12);
   scene.wpnKick = Math.max(0, scene.wpnKick - 0.12); scene.playerHit = Math.max(0, scene.playerHit - 0.06);
-  scene.special = Math.max(0, scene.special - 0.05);
+  scene.special = Math.max(0, scene.special - 0.05); scene.breakFx = Math.max(0, (scene.breakFx || 0) - 0.03);
+  scene.inspect = Math.max(0, (scene.inspect || 0) - 0.012);
 }
 function tween(ms, fn) {
   if (window.__fast) { fn(1); return Promise.resolve(); }
@@ -366,26 +459,28 @@ function tween(ms, fn) {
 }
 const ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
 async function animateMove(dir) {
+  AU.sfx('step', {mat: regionIdx(G.floor) % 6});
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const {x: x0, y: y0, a: a0} = CAM0;
   if (dir === 'f') {
     // 穿過路口繼續往前走
-    await tween(reduce ? 120 : 500, t => { cam.y = y0 - ease(t) * 3.2; cam.bob = t * Math.PI * 2; });
+    await tween(reduce ? 120 : 360, t => { cam.y = y0 - ease(t) * 3.2; cam.bob = t * Math.PI * 2; });
   } else {
-    // 走到路口中央、轉身、走進岔路
-    await tween(reduce ? 80 : 260, t => { cam.y = y0 - ease(t) * 2.0; cam.bob = t * Math.PI; });
+    // 走到路口中央、轉身、走進岔路（整段約 0.6 秒）
+    await tween(reduce ? 80 : 120, t => { cam.y = y0 - ease(t) * 2.0; cam.bob = t * Math.PI; });
     const sgn = dir === 'l' ? -1 : 1;
-    await tween(reduce ? 80 : 300, t => { cam.a = a0 + sgn * ease(t) * Math.PI / 2; });
-    await tween(reduce ? 120 : 500, t => { cam.x = x0 + sgn * ease(t) * 1.6; cam.bob = Math.PI + t * Math.PI * 2; });
+    await tween(reduce ? 80 : 160, t => { cam.a = a0 + sgn * ease(t) * Math.PI / 2; });
+    await tween(reduce ? 120 : 200, t => { cam.x = x0 + sgn * ease(t) * 1.6; cam.bob = Math.PI + t * Math.PI * 2; });
   }
-  await tween(120, t => cam.fade = t);
+  await tween(60, t => cam.fade = t);
   cam.x = x0; cam.y = y0; cam.a = a0; cam.bob = 0;
-  await tween(160, t => cam.fade = 1 - t);
+  await tween(80, t => cam.fade = 1 - t);
 }
 
 // ============ HUD ============
 function refreshHud() {
   if (!G) return;
+  AU.lowHp(G.hp / G.maxHp);
   const r = regionIdx(G.floor);
   $('#hud-floor').textContent = `地下 ${G.floor} 層`;
   $('#hud-region').textContent = REGIONS[r].name + (G.floor > 50 ? '・無限地城' : '');
@@ -393,7 +488,7 @@ function refreshHud() {
   for (let i = 0; i < STEPS_PER_FLOOR; i++) {
     const p = document.createElement('i');
     p.className = i < G.step ? 'done' : i === G.step ? 'now' : '';
-    if (G.floor % 5 === 0 && i === 9) p.classList.add('boss');
+    if (G.floor % 5 === 0 && i === STEPS_PER_FLOOR - 1) p.classList.add('boss');
     if (i === G.merchantStep) p.classList.add('shop');
     pips.appendChild(p);
   }
@@ -418,15 +513,18 @@ function refreshHud() {
   for (const k in agg) if (agg[k]) st.push(chip(`${STAT_NAMES[k]}${agg[k] > 0 ? '↑' : '↓'}`, agg[k] > 0 ? 'good' : 'bad', `${STAT_NAMES[k]}${agg[k] > 0 ? '上升' : '下降'}中（事件效果）。`));
   $('#hud-status').innerHTML = st.join('');
   cam.region = r;
-  renderMinimap();
+  renderRoutes();
 }
 
 // ============ 標題、命名、選角 ============
-let chosenSex = '男', carIdx = 0, playerName = '';
+let chosenSex = '男', carIdx = 0, playerName = '', dailyMode = null;
+// 今天的日期（本機時區），每日迷宮用它決定亂數
+function todayStr() { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
 function initTitle() {
   const row = $('#title-heroes');
   row.innerHTML = CLASSES.map(c => spr('hero:' + c, 1)).join('');
-  $('#scr-title').onclick = () => { show('scr-name'); $('#name-input').focus(); };
+  $('#scr-title').onclick = () => { dailyMode = null; show('scr-name'); $('#name-input').focus(); };
+  $('#title-daily').onclick = e => { e.stopPropagation(); dailyMode = todayStr(); show('scr-name'); $('#name-input').focus(); };
   $('#scr-title').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('#scr-title').click(); };
   $('#name-form').onsubmit = e => {
     e.preventDefault();
@@ -437,11 +535,18 @@ function initTitle() {
   $$('.sex-tab').forEach(b => b.onclick = () => { chosenSex = b.dataset.sex; carIdx = 0; renderCarousel(); });
   $('#car-prev').onclick = () => { carIdx = (carIdx + 4) % 5; renderCarousel(-1); };
   $('#car-next').onclick = () => { carIdx = (carIdx + 1) % 5; renderCarousel(1); };
-  $('#car-go').onclick = () => startRun(classesOf(chosenSex)[carIdx].id);
+  $('#car-go').onclick = () => startRun(classesOf(chosenSex)[carIdx].id, dailyMode);
   swipe($('#car-stage'), d => { if (d === 'l') $('#car-next').click(); if (d === 'r') $('#car-prev').click(); });
   $('#title-load').hidden = !hasAnySave();
   $('#title-load').onclick = e => { e.stopPropagation(); doLoad(true); };
-  try { const best = JSON.parse(localStorage.getItem('em-best') || 'null'); if (best) $('#title-best').textContent = `最佳紀錄：${best.name}（${best.cls}）地下 ${best.floor} 層`; } catch (e) {}
+  renderTitleBest();
+}
+function renderTitleBest() {
+  const best = readBest('em-best'), d = readBest('em-daily');
+  const lines = [];
+  if (best) lines.push(`最佳紀錄：${esc(best.name)}（${esc(best.cls)}）地下 ${best.floor} 層`);
+  if (d && d.date === todayStr()) lines.push(`今日迷宮：地下 ${d.floor} 層`);
+  $('#title-best').innerHTML = lines.join('<br>');
 }
 function classesOf(sex) { return DATA.characters.filter(c => c.sex === sex); }
 function renderCarousel(dir = 0) {
@@ -464,23 +569,49 @@ function renderCarousel(dir = 0) {
 }
 
 // ============ 一局 ============
-async function startRun(cls) {
-  newGame(playerName, cls);
+async function startRun(cls, daily) {
+  newGame(playerName, cls, daily);
   G.merchantStep = -1;
   show('scr-game');
   setMode('explore');
   refreshHud();
-  await modal(`<div class="banner">${spr('hero:' + cls, 2)}<h2>${REGIONS[0].name}</h2><p>${esc(G.name)}踏進了無盡迷宮。每一步只能選左、前、右。</p><p class="hint">手機：在畫面上往上、左、右滑動。電腦：方向鍵或 W、A、D。</p></div>`, [['出發', 1, 'primary']], 'center');
+  busy = true;
+  try {
+    // 開場說明只在第一次遊玩顯示
+    let first = true; try { first = !localStorage.getItem('em-played'); localStorage.setItem('em-played', '1'); } catch (e) {}
+    if (first) await modal(`<div class="banner">${spr('hero:' + cls, 2)}<h2>${REGIONS[0].name}</h2><p>${esc(G.name)}踏進了無盡迷宮。每一步只能選左、前、右。</p><p class="hint">手機：在畫面上往上、左、右滑動。電腦：方向鍵或 W、A、D。</p></div>`, [['出發', 1, 'primary']], 'center');
+    // 開局飾品三選一：從本職 5 個流派中隨機抽 3 個
+    const pool = ownAccPool().slice();
+    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
+    const opts = pool.slice(0, 3).map(idx => ({idx, roll: rollRoll()}));
+    const v = await modal(`<div class="cmp"><h3>選一件飾品出發</h3><p class="desc small">決定這一局的流派</p>
+      <div class="cmp-row boss-row">${opts.map(o => `<div class="boss-opt">${cmpCard(ACCS[o.idx].style, 'acc', o)}</div>`).join('')}</div></div>`,
+      opts.map((o, k) => [ACCS[o.idx].style, k, '']), 'wide');
+    withMaxHpChange(() => { G.acc = opts[v]; });
+    G.hp = maxHp();
+  } finally { busy = false; }
+  refreshHud();
+  hintOnce('route', '三條路各寫著會遇到什麼，滑動或點按鈕選一條');
+}
+// 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失
+function hintOnce(key, text) {
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('em-hints') || '{}'); } catch (e) {}
+  if (seen[key]) return;
+  seen[key] = 1; try { localStorage.setItem('em-hints', JSON.stringify(seen)); } catch (e) {}
+  const h = $('#hint-line'); if (!h) return;
+  h.textContent = text; h.hidden = false; clearTimeout(hintOnce.t);
+  hintOnce.t = setTimeout(() => { h.hidden = true; }, 2500);
 }
 
 let busy = false;
 function setMode(m) {
+  if (m === 'explore' && !(B && B.result === 'lose')) exploreMusic();
   $('#ctrl-explore').hidden = m !== 'explore';
   $('#ctrl-battle').hidden = m !== 'battle';
   $('#battle-top').hidden = m !== 'battle';
   $('#scr-game').dataset.mode = m;
   if (m !== 'battle') $('#bt-intent').hidden = true;
-  if (G) renderMinimap();
+  if (G) renderRoutes();
   requestAnimationFrame(fitView);
 }
 
@@ -488,11 +619,13 @@ async function go(dir) {
   if (busy || !G || !$('#modal').hidden || $('#scr-game').hidden) return;
   const rt = ensureRoutes();
   if (!rt[dir]) { toast('頭目就在前方，只能直走'); return; }
-  busy = true; renderMinimap();
+  busy = true; renderRoutes();
   try {
     scene.ev = null; scene.mon = null;
+    reseed(rt.seed[dir]);
+    G.steps = (G.steps || 0) + 1;
     await animateMove(dir);
-    await encounter(rt[dir]);
+    await encounter(rt[dir], rt.loot[dir]);
     if (G && G.hp > 0) await afterStep();
   } finally { busy = false; refreshHud(); }
 }
@@ -507,27 +640,37 @@ const ROUTE_INFO = {
   shop:   {name: '暗商', tip: '暗商：可以買賣道具與裝備。這一層只有這條路會遇到。'},
   boss:   {name: '頭目', tip: '頭目：這一層的守關者，只能直走面對。'},
 };
-function rollRouteType() { return chance(0.5) ? (chance(0.1) ? 'elite' : 'battle') : chance(0.5) ? 'event' : 'choice'; }
+function rollRouteType() {
+  if (chance(0.5)) return G.floor > 1 && chance(0.1) ? 'elite' : 'battle';   // 第 1 層沒有精英
+  return chance(0.5) ? 'event' : 'choice';
+}
+const isBattleRoute = t => t === 'battle' || t === 'elite';
+// 選路時就決定三條路的內容、戰利品種類和結果的亂數種子（存檔一起保存，讀檔結果一樣）
 function ensureRoutes() {
   const key = `${G.floor}-${G.step}`;
   if (G.routes && G.routes.key === key) return G.routes;
-  const rt = {key};
-  if (G.floor % 5 === 0 && G.step === 9) { rt.f = 'boss'; G.routes = rt; return rt; }
-  for (const d of ['l', 'f', 'r']) rt[d] = rollRouteType();
-  const isBattle = t => t === 'battle' || t === 'elite';
-  // 每兩次選路至少出現一次戰鬥：上一次沒有戰鬥路線，這次保證一條
-  if (G.noBattleRoute && !['l', 'f', 'r'].some(d => isBattle(rt[d]))) rt[pick(['l', 'f', 'r'])] = 'battle';
-  if (G.step === G.merchantStep) {   // 暗商只在其中一條路
-    const ds = ['l', 'f', 'r'].filter(d => !isBattle(rt[d]) || ['l', 'f', 'r'].filter(x => isBattle(rt[x])).length > 1);
-    rt[pick(ds.length ? ds : ['l', 'f', 'r'])] = 'shop';
+  reseed(hashSeed(G.runSeed, G.floor, G.step, 'route'));
+  const D = ['l', 'f', 'r'];
+  const rt = {key, loot: {}, seed: {}};
+  if (G.floor % 5 === 0 && G.step === STEPS_PER_FLOOR - 1) { rt.f = 'boss'; rt.loot.f = 'boss'; }
+  else {
+    for (const d of D) rt[d] = rollRouteType();
+    // 同一次選路，事件與抉擇路線合計最多 2 條
+    if (D.every(d => !isBattleRoute(rt[d]))) rt[pick(D)] = 'battle';
+    if (G.step === G.merchantStep) {   // 暗商只在其中一條路
+      const ds = D.filter(d => !isBattleRoute(rt[d]) || D.filter(x => isBattleRoute(rt[x])).length > 1);
+      rt[pick(ds.length ? ds : D)] = 'shop';
+    }
+    G.noBattleRoute = !D.some(d => isBattleRoute(rt[d]));
+    for (const d of D) if (isBattleRoute(rt[d])) rt.loot[d] = rollLoot(rt[d] === 'elite' ? 'elite' : 'normal');
   }
-  G.noBattleRoute = !['l', 'f', 'r'].some(d => isBattle(rt[d]));
+  for (const d of D) if (rt[d]) rt.seed[d] = (rnd() * 4294967296) >>> 0;
   G.routes = rt; return rt;
 }
-async function encounter(type) {
-  if (type === 'boss') { await doBattle('boss'); return; }
+async function encounter(type, loot) {
+  if (type === 'boss') { await doBattle('boss', 'boss'); return; }
   if (type === 'shop') { await merchant(); return; }
-  if (type === 'battle' || type === 'elite') { await doBattle(type === 'elite' ? 'elite' : 'normal'); return; }
+  if (type === 'battle' || type === 'elite') { await doBattle(type === 'elite' ? 'elite' : 'normal', loot); return; }
   if (type === 'event') await randomEvent(); else await choiceEvent();
 }
 // 小地圖圖標（像素風 SVG）
@@ -542,27 +685,33 @@ function routeIcon(t) {
   };
   return `<svg viewBox="0 0 16 16" aria-hidden="true">${P[t]}</svg>`;
 }
-function renderMinimap() {
-  const mm = $('#minimap'); if (!mm) return;
-  const show = G && !B && $('#scr-game').dataset.mode === 'explore' && !busy;
-  mm.hidden = !show;
-  if (!show) { $$('.dir').forEach(b => { b.classList.remove('blocked'); const i = b.querySelector('.dir-ico'); if (i) i.remove(); }); return; }
-  const rt = ensureRoutes();
-  const node = (d, cls) => {
-    const t = rt[d]; if (!t) return `<span class="mm-node ${cls} none"></span>`;
-    const info = ROUTE_INFO[t];
-    return `<span class="mm-node ${cls} rt-${t}" data-tip="${esc((d === 'l' ? '左路' : d === 'f' ? '前方' : '右路') + '・' + info.tip)}" tabindex="0">${routeIcon(t)}${t === 'elite' ? '<em>精英</em>' : ''}</span>`;
+// 戰利品種類的小圖示（戰鬥路線預告）
+const LOOT_INFO = {weapon: '武器', armor: '防具', acc: '飾品', item: '道具', none: '金幣', boss: '本職武器或飾品'};
+function lootIcon(t) {
+  const P = {
+    weapon: '<path d="M12.5 2.5L6 9l1 1 6.5-6.5V2.5zM4 9.5l2.5 2.5M3 13l2-2M2.5 10.5l3 3" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="square"/>',
+    armor: '<path d="M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+    acc: '<circle cx="8" cy="9.5" r="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 3.5h4L8 5.5z" fill="currentColor"/>',
+    item: '<path d="M6 2h4v3l2.5 3.5V14h-9V8.5L6 5z" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="9" width="6" height="3.5" fill="currentColor"/>',
+    none: '<circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="7" y="5" width="2" height="6" fill="currentColor"/>',
+    boss: '<path d="M2 12l1.5-7 3 3L8 3l1.5 5 3-3L14 12z" fill="currentColor"/>',
   };
-  mm.innerHTML = `<svg class="mm-paths" viewBox="0 0 80 64" aria-hidden="true">
-      ${rt.l ? '<path d="M40 52 V34 H14"/>' : ''}${rt.f ? '<path d="M40 52 V12"/>' : ''}${rt.r ? '<path d="M40 52 V34 H66"/>' : ''}</svg>
-    ${node('l', 'mm-l')}${node('f', 'mm-f')}${node('r', 'mm-r')}<span class="mm-me"></span>`;
-  // 方向按鈕也標上圖標；頭目那一步左右不能走
+  return `<svg viewBox="0 0 16 16" aria-hidden="true">${P[t] || ''}</svg>`;
+}
+// 三個方向按鈕直接寫路線類型（文字＋圖示），角落小箭頭標方向；戰鬥路線另外標戰利品
+function renderRoutes() {
+  const show = G && !B && $('#scr-game').dataset.mode === 'explore' && !busy;
+  if (!show) return;
+  const rt = ensureRoutes();
+  const dname = {l: '左', f: '前', r: '右'};
   for (const d of ['l', 'f', 'r']) {
     const b = $('#btn-' + d), t = rt[d];
     b.classList.toggle('blocked', !t);
-    let i = b.querySelector('.dir-ico'); if (!i) { i = document.createElement('i'); i.className = 'dir-ico'; b.appendChild(i); }
-    i.className = 'dir-ico' + (t ? ' rt-' + t : ''); i.innerHTML = t ? routeIcon(t) : '';
-    b.dataset.tip = t ? ROUTE_INFO[t].tip : '頭目就在前方，只能直走。';
+    b.className = 'dir' + (t ? ' rt-' + t : ' blocked');
+    const loot = rt.loot[d];
+    b.innerHTML = `<i class="arrow ${d}"></i>${t ? `<i class="dir-ico">${routeIcon(t)}</i><span class="dir-name">${ROUTE_INFO[t].name}</span>` : '<span class="dir-name">—</span>'}${loot ? `<i class="dir-loot" title="${LOOT_INFO[loot]}">${lootIcon(loot)}</i>` : ''}`;
+    b.setAttribute('aria-label', `${dname[d]}：${t ? ROUTE_INFO[t].name + (loot ? '，戰利品：' + LOOT_INFO[loot] : '') : '不能走'}`);
+    b.dataset.tip = t ? ROUTE_INFO[t].tip + (loot && loot !== 'boss' ? `戰利品：${LOOT_INFO[loot]}。` : '') : '頭目就在前方，只能直走。';
   }
 }
 
@@ -582,35 +731,60 @@ async function floorClear() {
   const passed = G.floor;
   clearBuffs(b => b.dur === 'floor');
   G.floor++; G.step = 0;
+  AU.sfx('stairs'); exploreMusic();
   const h = healPct(0.3);
-  G.merchantStep = G.floor % 3 === 0 ? ri(0, 8) : -1;
+  G.merchantStep = G.floor % 3 === 0 ? ri(0, STEPS_PER_FLOOR - 2) : -1;
   saveBest();
   const parts = [`<p>通過地下 ${passed} 層，回復 ${h.healed} 生命。</p>`];
   const unlockAt = {[SKILL_UNLOCK[1] + 1]: 1, [SKILL_UNLOCK[2] + 1]: 2};
   if (unlockAt[G.floor] != null) {
     const sk = SKILLS[G.cls][unlockAt[G.floor]];
-    parts.push(`<p class="unlock">解鎖技能：<b>${sk.name}</b><br><span>${sk.text}</span></p>`);
+    parts.push(`<p class="unlock">解鎖技能：<b>${sk.name}</b><br><span>${SKILL_BRIEF[G.cls + unlockAt[G.floor]]}</span></p>`);
   }
   if ((G.floor - 1) % 10 === 0 || G.floor === 51) {
     const r = regionIdx(G.floor);
     parts.push(`<p class="region">進入新地區：<b>${REGIONS[r].name}</b>${G.floor === 51 ? '<br><span>無限地城開始了，怪物會越來越強。</span>' : ''}</p>`);
   }
-  if (G.merchantStep >= 0) parts.push('<p class="hint">這一層的某一步，會有一條路通往暗商。</p>');
+  if (G.merchantStep >= 0) parts.push('<p class="hint">這一層會遇到暗商</p>');
   refreshHud();
-  await modal(`<div class="banner"><h2>地下 ${G.floor} 層</h2>${parts.join('')}</div>`, [['繼續', 1, 'primary']], 'center');
+  await flashBanner(`<h2>地下 ${G.floor} 層</h2>${parts.join('')}`, unlockAt[G.floor] != null ? 2400 : 1500, unlockAt[G.floor] != null ? 'unlock' : '');
 }
 
+// 最佳紀錄：總紀錄 em-best，另外每個職業各記一份 em-best-cls；回傳這次是否破紀錄
+function readBest(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
 function saveBest() {
+  const rec = {name: G.name, cls: CHAR[G.cls].class_name, floor: G.floor};
+  const all = readBest('em-best'), mine = readBest('em-best-' + G.cls);
+  const res = {newAll: !all || G.floor > all.floor, newCls: !mine || G.floor > mine.floor, clsBest: mine};
   try {
-    const best = JSON.parse(localStorage.getItem('em-best') || 'null');
-    if (!best || G.floor > best.floor) localStorage.setItem('em-best', JSON.stringify({name: G.name, cls: CHAR[G.cls].class_name, floor: G.floor}));
+    if (res.newAll) localStorage.setItem('em-best', JSON.stringify(rec));
+    if (res.newCls) localStorage.setItem('em-best-' + G.cls, JSON.stringify(rec));
+    if (G.daily) { const d = readBest('em-daily'); if (!d || d.date !== G.daily || G.floor > d.floor) localStorage.setItem('em-daily', JSON.stringify({...rec, date: G.daily})); }
   } catch (e) {}
+  return res;
 }
 
 // ---------- 事件 ----------
 // 事件分級：好事、壞事用籤詩的吉凶，選擇型事件用風險程度
 const GOOD_TIER = ['小吉', '中吉', '大吉', '天選'], BAD_TIER = ['小凶', '中凶', '大凶', '天譴'], CHOICE_TIER = ['尋常', '可疑', '危險', '命運'];
 function fxPreviewIcon(good) { return good ? 'misc:ev_good' : 'misc:ev_bad'; }
+// 事件圖示依效果分 12 類：回復、金幣、武器升階、武器降階、中毒、陷阱、引發戰鬥、增益、減益、道具、傳送、命運
+// 回傳 {key, tone}；tone 'down' 會把圖示染暗，表示壞的一面
+function evIcon(fx, good, tier) {
+  const ks = fx.map(e => e[0]), has = k => ks.includes(k), f0 = k => fx.find(e => e[0] === k);
+  const tone = good ? '' : 'down';
+  if (tier >= 3 || has('phoenix') || has('sethp1')) return {key: good ? 'misc:phoenix' : 'misc:sp_lucky', tone};
+  if (has('weapon')) return f0('weapon')[1] > 0 ? {key: 'misc:sp_ench_slash', tone: ''} : {key: 'misc:sp_ench_slash', tone: 'down'};
+  if (has('battle')) { const r = REGIONS[regionIdx(G.floor)].name, m = MONS.find(x => x.region === r && x.rank !== '頭目'); return {key: m ? 'mon:' + m.name : 'misc:ev_bad', tone: ''}; }
+  if (has('progress')) return {key: 'misc:sp_teleport', tone: f0('progress')[1] > 0 ? '' : 'down'};
+  if (has('poison')) return {key: 'misc:sp_ench_dot', tone: ''};
+  if (has('heal') || has('cleanse')) return {key: 'misc:potion_l', tone: ''};
+  if (has('dmg') || has('dmgcur')) return {key: 'misc:sp_fire', tone: ''};
+  if (has('gold')) return {key: 'misc:gold', tone: f0('gold')[1] > 0 ? '' : 'down'};
+  if (has('item') || has('randitem') || has('loseitem') || has('loserand') || has('loseall')) return {key: 'misc:chest', tone: good ? '' : 'down'};
+  if (has('buff')) return {key: f0('buff')[2] > 0 ? 'misc:sp_berserk' : 'misc:sp_hourglass', tone: f0('buff')[2] > 0 ? '' : 'down'};
+  return {key: good ? 'misc:ev_good' : 'misc:ev_bad', tone: ''};
+}
 // 不重複抽事件：先依原本的機率決定類別（好壞、強度），再從這個類別裡「還沒遇過」的事件抽；
 // 同類別全部遇過才重新洗牌。遇過的紀錄存在 G.seenEv，存檔會一起保存。
 function drawEvent(list, pool, ok = () => true) {
@@ -628,8 +802,11 @@ function drawEvent(list, pool, ok = () => true) {
 }
 // 抉擇結果：原本的結果 50%、同方向的變化 30%、相反的意外 20%
 const CHOICE_ODDS = [0.5, 0.3, 0.2];
-function rollOutcome(o) {
-  const outs = [[o[1], o[2], o[3]], ...(o[4] || [])];
+// flipped：這一局這個選項的好壞傾向被翻轉（每局重洗），改用「相反結果 50%／新的相反結果 30%／原本結果 20%」
+function rollOutcome(o, flipped) {
+  const base = [[o[1], o[2], o[3]], ...(o[4] || [])];
+  let outs = base;
+  if (flipped && o[5]) { const opp = base.find(x => x[1] !== o[2]); if (opp) outs = [opp, o[5], base[0]]; }
   let r = rnd(), acc = 0;
   for (let i = 0; i < outs.length; i++) { acc += CHOICE_ODDS[i] / CHOICE_ODDS.slice(0, outs.length).reduce((a, b) => a + b, 0); if (r < acc) return outs[i]; }
   return outs[0];
@@ -637,12 +814,14 @@ function rollOutcome(o) {
 async function randomEvent() {
   const n = unlockedSkills(G.floor);
   const ev = drawEvent(EVENTS, 'ev', e => (e.req || 0) <= n);
-  scene.ev = fxPreviewIcon(ev.good);
+  const ic = evIcon(ev.fx, ev.good, ev.tier);
+  scene.ev = ic.key; scene.evTone = ic.tone;
   const tierName = (ev.good ? GOOD_TIER : BAD_TIER)[ev.tier];
   const res = applyFx(ev.fx, !ev.good);
   refreshHud();
+  AU.sfx(ev.good ? 'evGood' : 'evBad', {tier: ev.tier});
   await modal(`<div class="ev ${ev.good ? 'good' : 'bad'}"><div class="ev-tag">${tierName}</div>
-    <div class="ev-icon">${spr(fxPreviewIcon(ev.good), 2)}</div><h3>${ev.name}</h3><p class="desc">${ev.desc}</p>
+    <div class="ev-icon">${spr(ic.key, 2, 0, ic.tone)}</div><h3>${ev.name}</h3><p class="desc">${ev.desc}</p>
     <ul class="fx">${res.text.map(t => `<li>${t}</li>`).join('')}</ul></div>`, [['繼續', 1, 'primary']], 'center');
   scene.ev = null;
   if (res.battle) await doBattle(res.battle);
@@ -650,32 +829,40 @@ async function randomEvent() {
 async function choiceEvent() {
   const n = unlockedSkills(G.floor);
   const ev = drawEvent(CHOICES, 'ch', e => (e.req || 0) <= n);
-  scene.ev = 'misc:ev_choice';
+  scene.ev = 'misc:ev_choice'; scene.evTone = '';
   const tierName = CHOICE_TIER[ev.tier];
   const i = await modal(`<div class="ev choice"><div class="ev-tag">抉擇・${tierName}</div>
     <div class="ev-icon">${spr('misc:ev_choice', 2)}</div><h3>${ev.name}</h3><p class="desc">${ev.desc}</p></div>`,
     ev.opts.map((o, k) => [o[0], k, 'opt']), 'center choice');
-  const o = ev.opts[i], [rDesc, rGood, rFx] = rollOutcome(o);
+  const o = ev.opts[i], [rDesc, rGood, rFx] = rollOutcome(o, choiceFlipped(ev.id, i));
+  // 選完先擲骰 0.4 秒再揭曉
+  AU.sfx('dice'); if (!window.__fast) await sleep(400);
+  AU.sfx(rGood ? 'evGood' : 'evBad', {tier: ev.tier});
   const res = applyFx(rFx, !rGood);
   refreshHud();
-  await modal(`<div class="ev ${rGood ? 'good' : 'bad'}"><div class="ev-tag">${rGood ? '好結果' : '壞結果'}</div><h3>${ev.name}・${o[0]}</h3>
+  const ric = evIcon(rFx, rGood, ev.tier); scene.ev = ric.key; scene.evTone = ric.tone;
+  await modal(`<div class="ev ${rGood ? 'good' : 'bad'}"><div class="ev-tag">${rGood ? '好結果' : '壞結果'}</div><div class="ev-icon">${spr(ric.key, 2, 0, ric.tone)}</div><h3>${ev.name}・${o[0]}</h3>
     <p class="desc">${rDesc}</p><ul class="fx">${res.text.map(t => `<li>${t}</li>`).join('')}</ul></div>`, [['繼續', 1, 'primary']], 'center');
   scene.ev = null;
   if (res.battle) await doBattle(res.battle);
 }
 
 // ---------- 戰鬥 ----------
-async function doBattle(kind) {
+async function doBattle(kind, loot) {
   setMode('battle');
-  const res = await startBattle(kind);
+  const res = await startBattle(kind, loot);
   if (res.result === 'win') await tween(450, t => scene.monDead = t);
   setMode('explore');
   scene.mon = null; scene.monDead = 0;
   refreshHud();
   if (res.result === 'lose') { await gameOver(res.monster); return; }
   if (res.result === 'flee') { toast('你逃離了戰鬥'); B = null; refreshHud(); return; }
-  await modal(`<div class="banner"><h2>勝利</h2><p>打倒了${res.monster.name}，獲得 ${res.gold} 金幣。</p></div>`, [['拾取戰利品', 1, 'primary']], 'center');
-  for (const d of res.drops) await takeDrop(d);
+  // 勝利和掉落合成一張：裝備掉落時直接在比較視窗上方寫勝利；沒有裝備就只飄字
+  const win = `打倒了${res.monster.name}，獲得 ${res.gold} 金幣`;
+  const gear = res.drops.filter(d => d.type !== 'item'), items = res.drops.filter(d => d.type === 'item');
+  if (!gear.length) toast(win);
+  for (const d of items) await gainItem(d.item);
+  for (let k = 0; k < gear.length; k++) await takeDrop(gear[k], k === 0 ? win : '');
   B = null; refreshHud();
 }
 
@@ -713,25 +900,65 @@ function cmpCard(title, type, it, base) {
 }
 const curEquip = type => type === 'weapon' ? G.weapon : type === 'armor' ? G.armor : G.acc;
 
-async function takeDrop(d) {
+// 換上之後整體強弱的一句話建議（含非本職武器的技能折扣、神話詞條）
+function powerScore(type, it) {
+  const b = statsIfEquip(type, it);
+  const w = type === 'weapon' ? it : G.weapon;
+  let atk = b.atk * (1 + Math.min(b.crit, 100) / 200);
+  if (w && w.cls !== G.cls) atk *= 0.88;
+  if (w && (w.tier === 20 || w.myth)) atk *= 1.1;
+  const surv = b.hp / (1 - b.def / (b.def + 50)) / (1 - Math.min(b.eva, 50) / 100);
+  return atk * b.spd * surv;
+}
+function verdictOf(type, it) {
+  const cur = curEquip(type);
+  if (!cur) return {k: 'up', text: '目前這一欄是空的，直接裝上'};
+  if (type === 'acc' && ACCS[it.idx].style !== ACCS[cur.idx].style) return {k: 'mix', text: '流派不同，看你想走哪個方向'};
+  const r = powerScore(type, it) / powerScore(type, cur);
+  if (r > 1.03) return {k: 'up', text: '整體較強'};
+  if (r < 0.97) return {k: 'down', text: '整體較弱'};
+  return {k: 'mix', text: '有取捨'};
+}
+// 掉落比較：裝備，或熔煉（吃掉新裝備讓目前的數值 +5%，到上限後改回換成金幣）
+async function takeDrop(d, head = '') {
   if (d.type === 'item') { await gainItem(d.item); return; }
-  const cur = d.type === 'weapon' ? G.weapon : d.type === 'armor' ? G.armor : G.acc;
+  if (d.type === 'boss') { await takeBossDrop(d, head); return; }
+  { const rr = ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(d.type, d.item));
+    if (rr >= 5 || (d.item && d.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
+  const cur = curEquip(d.type);
   const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null);
-  const sv = sellValue(d.type, d.item);
-  const v = await modal(`<div class="cmp"><h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>
-    <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div></div>`,
-    [['裝備', 'equip', 'primary'], [`換成金幣 ${sv}`, 'sell']], 'wide');
-  if (v === 'equip') {
-    if (cur) G.gold += sellValue(d.type, cur);
-    withMaxHpChange(() => {
-      if (d.type === 'weapon') G.weapon = d.item; else if (d.type === 'armor') G.armor = d.item; else G.acc = d.item;
-    });
-    toast(cur ? `換上${equipName(d.type, d.item)}，舊裝備換成 ${sellValue(d.type, cur)} 金幣` : `裝備了${equipName(d.type, d.item)}`);
-  } else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
+  const sv = sellValue(d.type, d.item), vd = verdictOf(d.type, d.item), smeltOk = canSmelt(d.type);
+  const alt = smeltOk ? ['熔煉', 'smelt'] : [`換成金幣 ${sv}`, 'sell'];
+  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>
+    <p class="verdict v-${vd.k}">${vd.text}</p>
+    <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div>
+    ${smeltOk ? '<p class="desc small">熔煉：新裝備變成材料，讓目前這件更強。</p>' : ''}</div>`,
+    [['裝備', 'equip', vd.k === 'down' ? '' : 'primary'], [alt[0], alt[1], vd.k === 'down' ? 'primary' : '']], 'wide');
+  if (v === 'equip') equipNew(d.type, d.item);
+  else if (v === 'smelt') { withMaxHpChange(() => smelt(d.type)); toast(`熔煉完成，${equipName(d.type, cur)}變強了`); }
+  else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
+  refreshHud();
+}
+function equipNew(type, item) {
+  const cur = curEquip(type);
+  if (cur) G.gold += sellValue(type, cur);
+  withMaxHpChange(() => { if (type === 'weapon') G.weapon = item; else if (type === 'armor') G.armor = item; else G.acc = item; });
+  toast(cur ? `換上${equipName(type, item)}，舊裝備換成 ${sellValue(type, cur)} 金幣` : `裝備了${equipName(type, item)}`);
+}
+// 頭目獎勵：本職武器，或兩件本職飾品挑一件
+async function takeBossDrop(d, head) {
+  AU.sfx('drop', {rare: 4});
+  const cards = d.options.map((o, k) => `<div class="boss-opt">${cmpCard(k === 0 ? '武器' : '飾品', o.type, o.item, curEquip(o.type))}<p class="verdict v-${verdictOf(o.type, o.item).k}">${verdictOf(o.type, o.item).text}</p></div>`).join('');
+  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>頭目的寶物（三選一）</h3>
+    <div class="cmp-row boss-row">${cards}</div></div>`,
+    d.options.map((o, k) => [`拿${k === 0 ? '武器' : equipName(o.type, o.item)}`, k, k === 0 ? 'primary' : '']), 'wide');
+  const o = d.options[v];
+  equipNew(o.type, o.item);
   refreshHud();
 }
 
 async function gainItem(id) {
+  AU.sfx('drop', {rare: 0});
   const r0 = addItem(id);
   if (r0.ok) { toast(addItemText(id, r0)); return; }
   const sell = Math.round(5 * floorF(G.floor));
@@ -743,12 +970,12 @@ async function gainItem(id) {
 }
 // 道具欄裡的格子按鈕：點了就把索引交回 modal
 document.addEventListener('click', e => {
-  const s = e.target.closest('.inv-full .slot'); if (s && modalResolve) modalResolve(+s.dataset.i);
+  const s = e.target.closest('.inv-full .slot'); if (s && modalResolve && !modalLocked()) modalResolve(+s.dataset.i);
 });
 
 // ---------- 暗商 ----------
 async function merchant() {
-  scene.mon = 'misc:merchant';
+  scene.mon = 'misc:merchant'; AU.music('shop');
   const F = floorF(G.floor), disc = hasAcc('金幣袋') ? 1 - 0.2 * accScale() : 1;
   const priceOf = id => Math.round(itemBasePrice(id) * F * disc);
   // 10 項商品：前兩項固定是小藥水、中藥水（不會賣完），其餘每次刷新重新擺貨
@@ -756,8 +983,8 @@ async function merchant() {
     const goods = ['小藥水', '中藥水'].map(id => ({type: 'item', item: id, price: priceOf(id), fixed: true}));
     for (let i = 0; i < 3; i++) {
       const t = clamp(Math.round(G.floor / 2) + ri(0, 2), 1, 20);
-      const it = chance(0.5) ? {type: 'weapon', item: {cls: chance(0.5) ? G.cls : pick(CLASSES), tier: t, roll: rollRoll()}} : {type: 'armor', item: {set: pick(ARMOR_SETS), tier: t, roll: rollRoll()}};
-      goods.push({...it, price: Math.round(t * 20 * disc)});
+      const it = chance(0.5) ? {type: 'weapon', item: newWeapon(chance(0.5) ? G.cls : pick(CLASSES), t)} : {type: 'armor', item: {set: pick(ARMOR_SETS), tier: t, roll: rollRoll()}};
+      goods.push({...it, price: Math.round(t * 12 * F * disc)});
     }
     { const own = chance(0.5); const pool = ACCS.map((a, i) => i).filter(i => own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls);
       goods.push({type: 'acc', item: {idx: pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc)}); }
@@ -806,11 +1033,11 @@ async function merchant() {
     }
     if (typeof v === 'string' && v.startsWith('sellitem:')) {
       const slot = G.inv[+v.slice(9)]; if (!slot) continue;
-      const gain = itemSellValue(slot.id); G.gold += gain; removeAt(+v.slice(9), 1); toast(`賣掉 ${slot.id}，+${gain} 金幣`); continue;
+      const gain = itemSellValue(slot.id); G.gold += gain; AU.sfx('gold'); removeAt(+v.slice(9), 1); toast(`賣掉 ${slot.id}，+${gain} 金幣`); continue;
     }
     if (typeof v === 'string' && v.startsWith('sell:')) {
       const t = v.slice(5), gain = sellValue(t, G[t]);
-      G.gold += gain; toast(`賣掉${equipName(t, G[t])}，+${gain} 金幣`); withMaxHpChange(() => { G[t] = null; }); continue;
+      G.gold += gain; AU.sfx('gold'); toast(`賣掉${equipName(t, G[t])}，+${gain} 金幣`); withMaxHpChange(() => { G[t] = null; }); continue;
     }
     const g = goods[v];
     if (!g || g.sold) continue;
@@ -818,7 +1045,7 @@ async function merchant() {
       if (G.gold < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; }
       if (!canStack(g.item)) { toast(G.inv.some(s => s.id === g.item) ? `${g.item}已經有 5 個了` : '道具欄已滿，先賣掉一些道具'); continue; }
       addItem(g.item);
-      G.gold -= g.price; if (!g.fixed) g.sold = true; toast(`買下 ${g.item}`); continue;
+      G.gold -= g.price; AU.sfx('buy'); if (!g.fixed) g.sold = true; toast(`買下 ${g.item}`); continue;
     }
     // 裝備：先跟目前的比較，再決定要不要買
     const cur = curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;
@@ -827,11 +1054,11 @@ async function merchant() {
       <p class="desc">${cur ? `買下後，舊裝備自動換成 ${back} 金幣。` : ''}持有 ${G.gold} 金幣${enough ? '' : '，不夠買（可以到「出售」賣掉用不到的道具）'}</p></div>`,
       enough ? [[`買下並裝備（${g.price}）`, 'buy', 'primary'], ['返回', 'back']] : [['返回', 'back', 'primary']], 'wide', {cancel: 'back'});
     if (pick2 !== 'buy') continue;
-    G.gold += back - g.price; g.sold = true;
+    G.gold += back - g.price; g.sold = true; AU.sfx('buy');
     withMaxHpChange(() => { if (g.type === 'weapon') G.weapon = g.item; else if (g.type === 'armor') G.armor = g.item; else G.acc = g.item; });
     toast(`換上${equipName(g.type, g.item)}`);
   }
-  scene.mon = null;
+  scene.mon = null; exploreMusic();
 }
 document.addEventListener('click', e => {
   if (!modalResolve) return;
@@ -911,12 +1138,20 @@ async function chooseStat() {
 }
 
 async function gameOver(mon) {
-  saveBest();
-  let best = null; try { best = JSON.parse(localStorage.getItem('em-best') || 'null'); } catch (e) {}
-  await modal(`<div class="banner over"><h2>倒下了</h2><p>${esc(G.name)}在地下 ${G.floor} 層被${mon.name}打倒。</p>
-    <dl class="stats"><div><dt>到達樓層</dt><dd>${G.floor}</dd></div><div><dt>打倒怪物</dt><dd>${G.kills}</dd></div><div><dt>武器</dt><dd>第 ${G.weapon.tier} 階</dd></div></dl>
-    ${best ? `<p class="hint">最佳紀錄：地下 ${best.floor} 層（${best.name}・${best.cls}）</p>` : ''}</div>`, [['再挑戰一次', 1, 'primary']], 'center');
+  AU.music(null); AU.lowHp(1); AU.sfx('playerDie'); vib(200);
+  const rb = saveBest();
+  const cause = (B && B.cause) || '攻擊';
+  // 死亡後這一局的存檔全部作廢
+  for (let i = 1; i <= SAVE_SLOTS; i++) { const s = readSlot(i); if (s && s.G && s.G.saveTag === G.saveTag) try { localStorage.removeItem(saveKey(i)); } catch (e) {} }
+  const cname = CHAR[G.cls].class_name, cls = G.cls, daily = G.daily;
+  const prev = rb.clsBest;
+  const v = await modal(`<div class="banner over"><h2>倒下了</h2><p class="cause">被${esc(mon.name)}的${esc(cause)}打倒</p>
+    ${rb.newCls ? '<p class="new-rec">新紀錄</p>' : ''}
+    <dl class="stats"><div><dt>到達</dt><dd>地下 ${G.floor} 層</dd></div><div><dt>${esc(cname)}最佳</dt><dd>${rb.newCls ? `地下 ${G.floor} 層` : `地下 ${prev.floor} 層`}</dd></div></dl></div>`,
+    [['同職業再來', 'again', 'primary'], ['換職業', 'cls'], ['回到標題', 'title']], 'center choice');
   G = null; B = null; scene.mon = null;
+  if (v === 'again') { show('scr-game'); await startRun(cls, daily); return; }
+  if (v === 'title') { backToTitle(); return; }
   show('scr-class'); renderCarousel();
 }
 
@@ -926,25 +1161,27 @@ const HELP_TABS = [['basic', '操作'], ['battle', '戰鬥'], ['class', '職業'
 function helpBody(tab) {
   const dl = rows => `<dl class="help-dl">${rows.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
   if (tab === 'basic') return dl([
-    ['選路', '手機在畫面上往上、左、右滑動；電腦用方向鍵或 W、A、D。10 步為一層。'],
-    ['路線預告', '右上角的小地圖標出三條路各會遇到什麼：⚔ 戰鬥（紅框是精英）、? 隨機事件、◆ 抉擇事件，暗商那一步會有一條路通往暗商，頭目那一步只能直走。連續兩次選路中至少會出現一次戰鬥路線。方向按鈕上也有同樣的圖標。'],
+    ['選路', '手機在畫面上往上、左、右滑動，或直接點下方的方向按鈕；電腦用方向鍵或 W、A、D。8 次選路為一層。不能往回走。'],
+    ['路線預告', '三個方向按鈕寫著那條路會遇到什麼：戰鬥、精英（紅框）、事件、抉擇、暗商、頭目，戰鬥路線另外標出可能掉落的東西。走廊盡頭的光也用顏色提示。每次選路至少會有一條戰鬥路線。'],
     ['小視窗', '道具、說明、設定等視窗，點視窗外、按手機返回鍵或電腦 Esc 都能關閉。暗商視窗只能用「離開」或返回鍵關閉，避免誤觸。'],
-    ['樓層', '每 5 層最後一步是頭目；第 3、6、9…層會在某一步遇到暗商。每過一層回復部分生命。'],
+    ['樓層', '每 5 層的最後一步是頭目，只能直走；第 3、6、9…層會在某一步遇到暗商。每過一層回復部分生命。'],
     ['裝備', '武器、防具、飾品各一格。撿到裝備時可以比較後換上或換成金幣。非本職武器的技能效果較弱。'],
     ['道具欄', '6 格，同種道具只佔一格、最多 5 個，點哪一格就用哪一格。'],
-    ['存檔', '設定裡可以存檔、讀取，共 3 格，只能在探索時使用。'],
+    ['存檔', '設定裡可以存檔、讀取，共 3 格，只能在探索時使用。每一步的結果在選路時就決定了，重新讀檔也一樣；倒下後這一局的存檔會作廢。'],
+    ['每日迷宮', '標題畫面的「每日迷宮」用當天日期決定路線，同一天每次挑戰的迷宮都一樣。'],
     ['狀態標籤', '生命條與敵人名稱下方的小標籤，電腦滑鼠移上去、手機按住，就會顯示效果。'],
   ]);
   if (tab === 'battle') return dl([
     ['行動順序', '速度決定行動條累積快慢，畫面下方顯示接下來的出手順序。'],
     ['攻擊／技能', '每回合選一個。技能有冷卻，冷卻整局共通、跨戰鬥延續；技能 1 開局就有，技能 2、絕招隨樓層解鎖。'],
-    ['防禦', '到你下一次行動前受到的傷害減半，並讓技能冷卻多減 1。部分飾品會把防禦換成別的動作。'],
+    ['防禦', '到你下一次行動前受到的傷害減半，並讓技能冷卻多減 1。防禦中擋下蓄力重擊或強力攻擊算「完美防禦」，傷害更低並削減敵人破防值。部分飾品會把防禦換成別的動作。手機往下滑、電腦按 S 或 ↓ 也能防禦。'],
     ['道具', '戰鬥中使用道具不消耗回合，用完可以繼續行動。'],
-    ['意圖預告', '敵人下一步要做什麼會先顯示出來。看到蓄力、強力攻擊時，可以防禦、打斷或先下手。'],
+    ['意圖預告', '敵人下一步要做什麼會先顯示出來。看到蓄力、強力攻擊時，可以防禦、打斷或先下手。預估傷害足以打倒你時，意圖框會變紅並寫「致命」；超過一半生命時變黃，手上有藥水時道具按鈕會發亮。'],
+    ['久戰', '一場戰鬥拖得太久，雙方的攻擊都會越來越痛，畫面邊緣會泛紅。'],
     ['蓄力', '所有怪物都可能蓄力：蓄力那次不攻擊，下一次行動會重擊。'],
     ['特殊技能', '精英與頭目的特殊技能會在第一次行動就發動，之後固定間隔再發動。'],
     ['連擊', '每打中一段 +1 層（多段技能每段都算，反擊、追擊也算）。每層加成與上限依職業：騎士、法師、聖女、魔女每層 +10%、最多 10 層；劍士、盜賊、狂戰士、劍姬、遊俠每層 +5%、最多 20 層；武鬥家每層 +2.5%、最多 40 層。最多都是 +100%。被攻擊命中就中斷（防禦中被打也會中斷），閃避、格擋、中毒、灼燒不算。'],
-    ['弱點與破防', '打中體質弱點傷害 ×1.4，打到抗性 ×0.7。用弱點類型攻擊會削減破防值，歸零時敵人破防：跳過下一次行動，期間受到的傷害 ×2。'],
+    ['弱點與破防', '打中體質弱點傷害 ×1.4，打到抗性 ×0.7。打中弱點、使用技能、完美防禦都會削減破防值，歸零時敵人破防：跳過下一次行動，期間受到的傷害 ×2。'],
   ]);
   if (tab === 'class') {
     const order = G ? [G.cls, ...CLASSES.filter(c => c !== G.cls)] : CLASSES;
@@ -1069,13 +1306,33 @@ async function doLoad(fromTitle) {
 function backToTitle() {
   G = null; B = null; busy = false; scene.mon = null; scene.ev = null;
   $('#title-load').hidden = !hasAnySave();
+  renderTitleBest();
+  AU.lowHp(1); AU.music('title');
   show('scr-title');
+}
+// 聲音設定：音樂、音效音量，靜音，震動；戰鬥中也能調
+async function openSound() {
+  const row = (k, label) => `<label class="snd-row"><span>${label}</span><input type="range" min="0" max="100" step="5" data-k="${k}" value="${SETTINGS[k]}"><b>${SETTINGS[k]}</b></label>`;
+  const tog = (k, label) => `<label class="snd-row tog"><span>${label}</span><input type="checkbox" data-k="${k}" ${SETTINGS[k] ? 'checked' : ''}></label>`;
+  const p = modal(`<div class="banner snd"><h3>聲音</h3>${row('music', '音樂')}${row('sfx', '音效')}${tog('mute', '靜音')}${tog('vibrate', '震動')}</div>`, [['完成', 0, 'primary']], 'center', {cancel: 0});
+  document.querySelectorAll('#modal-body input').forEach(el => {
+    el.oninput = () => {
+      const k = el.dataset.k;
+      if (el.type === 'checkbox') SETTINGS[k] = el.checked; else { SETTINGS[k] = +el.value; el.nextElementSibling.textContent = el.value; }
+      saveSettings();
+      if (k === 'sfx') AU.sfx('tap');
+      if (k === 'vibrate' && el.checked) vib(30);
+    };
+    el.onchange = el.oninput;
+  });
+  await p;
 }
 async function openSettings() {
   if (!G || !$('#modal').hidden) return;
   if (B && !B.over) {   // 戰鬥中：只能看說明
     while (true) {
-      const v = await modal('<div class="banner"><h3>設定</h3><p class="hint">戰鬥中不能存檔、讀取或回到標題。</p></div>', [['說明', 'help', 'opt'], ['關閉', 0, 'primary']], 'center choice', {cancel: 0});
+      const v = await modal('<div class="banner"><h3>設定</h3><p class="hint">戰鬥中不能存檔、讀取或回到標題。</p></div>', [['聲音', 'sound', 'opt'], ['說明', 'help', 'opt'], ['關閉', 0, 'primary']], 'center choice', {cancel: 0});
+      if (v === 'sound') { await openSound(); continue; }
       if (v === 'help') { await openHelp(); continue; }
       return;
     }
@@ -1084,7 +1341,8 @@ async function openSettings() {
   busy = true;
   try {
     while (true) {
-      const v = await modal('<div class="banner"><h3>設定</h3></div>', [['存檔', 'save', 'opt'], ['讀取', 'load', 'opt'], ['說明', 'help', 'opt'], ['回到標題', 'title', 'opt'], ['關閉', 0, 'primary']], 'center choice', {cancel: 0});
+      const v = await modal('<div class="banner"><h3>設定</h3></div>', [['存檔', 'save', 'opt'], ['讀取', 'load', 'opt'], ['聲音', 'sound', 'opt'], ['說明', 'help', 'opt'], ['回到標題', 'title', 'opt'], ['關閉', 0, 'primary']], 'center choice', {cancel: 0});
+      if (v === 'sound') { await openSound(); continue; }
       if (v === 'save') { await doSave(); continue; }
       if (v === 'load') { if (await doLoad(false)) return; continue; }
       if (v === 'help') { await openHelp(); continue; }
@@ -1103,6 +1361,9 @@ let actResolve = null;
 const UI = {
   async battleBegin(B) {
     scene.mon = 'mon:' + B.E.name; scene.monDead = 0;
+    // 一般戰在同一首曲子疊鼓與低音，精英多一層；頭目換專屬曲（中頭目／區域頭目／古堡頭目）
+    if (B.E.rank === '頭目') { AU.sfx('bossIn'); AU.music(G.floor > 50 ? 'boss3' : G.floor % 10 === 0 ? 'boss2' : 'boss1', {phase: 1}); }
+    else exploreMusic(B.E.rank === '精英' ? 2 : 1);
     scene.monScale = B.E.rank === '頭目' ? 3 : B.E.rank === '精英' ? 2.6 : 2.2;
     $('#bt-name').innerHTML = `${B.E.rank !== '基本' ? `<em class="rank ${B.E.rank === '頭目' ? 'boss' : 'elite'}">${B.E.rank}</em>` : ''}${B.E.name}`;
     $('#bt-name').dataset.tip = `${B.E.name}：${B.E.data.behavior}`;
@@ -1113,6 +1374,8 @@ const UI = {
   },
   battleRefresh(B) {
     const {P, E} = B;
+    AU.lowHp(P.hp / P.maxHp);
+    if (E.rank === '頭目' && E.hp > 0) AU.music(G.floor > 50 ? 'boss3' : G.floor % 10 === 0 ? 'boss2' : 'boss1', {phase: E.hp / E.maxHp > 0.66 ? 1 : E.hp / E.maxHp > 0.33 ? 2 : 3});
     $('#bt-hp').style.width = (100 * E.hp / E.maxHp) + '%';
     $('#bt-hptext').textContent = `${E.hp} / ${E.maxHp}`;
     const tags = [];
@@ -1144,7 +1407,14 @@ const UI = {
     $('#bt-status').innerHTML = tags.join('');
     const ii = intentInfo();
     const ie = $('#bt-intent'); ie.hidden = !ii;
-    if (ii) { ie.textContent = (mythic('ranger') ? '先見：' : '下一步：') + ii.text; ie.classList.toggle('warn', ii.warn); }
+    if (ii) {
+      ie.textContent = (mythic('ranger') ? '先見：' : '下一步：') + ii.text;
+      if (ii.warn && B._warned !== E.intent) { B._warned = E.intent; AU.sfx('warn'); }
+      ie.classList.toggle('warn', ii.warn); ie.classList.toggle('lethal', ii.lvl === 'lethal'); ie.classList.toggle('danger', ii.lvl === 'danger');
+      if (E.intent && (E.intent.k === 'charge')) hintOnce('charge', '敵人在蓄力：下一下會很痛，可以防禦或打斷');
+    }
+    const potion = G.inv.some(x => ITEMS[x.id] && ITEMS[x.id].category === '回復');
+    $('#bt-item').classList.toggle('glow', !!(ii && ii.lvl && potion));
     const order = predictOrder(6);
     $('#bt-order').innerHTML = order.map(o => o === 'P' ? `<i class="me">${spr('hero:' + G.cls, 0.32)}</i>` : `<i class="foe">${spr('mon:' + E.name, 0.6)}</i>`).join('');
     // 玩家
@@ -1208,10 +1478,16 @@ const UI = {
       const locked = i >= n, cd = P.cds[i];
       b.disabled = false; b.classList.toggle('off', locked || cd > 0);
       b.dataset.tip = locked ? `${sk.name}：${SKILL_BRIEF[G.cls + i]}（通過第 ${SKILL_UNLOCK[i]} 層後解鎖）` : `${sk.name}：${SKILL_BRIEF[G.cls + i]}${skillNotes(i)}`;
-      b.innerHTML = `<b>${locked ? '未解鎖' : sk.name}</b><small>${locked ? `第 ${SKILL_UNLOCK[i]} 層後` : cd > 0 ? `冷卻 ${cd}` : '可使用'}</small>`;
+      b.classList.toggle('locked', locked);
+      b.setAttribute('aria-label', locked ? `${sk.name}（未解鎖）` : sk.name);
+      b.innerHTML = locked ? '<i class="lock" aria-hidden="true"></i>' : `<b>${sk.name}</b><small>${cd > 0 ? `冷卻 ${cd}` : '可使用'}</small>`;
+      // 第一次看到剛解鎖的技能：按鈕播放亮起動畫
+      if (!locked && G.skSeen != null && i >= G.skSeen) { b.classList.remove('unlock'); void b.offsetWidth; b.classList.add('unlock'); AU.sfx('unlock'); }
       b.title = locked ? '' : `${sk.text}；冷卻 ${skillCd(i)}`;
     });
     $('#bt-item').disabled = !G.inv.length;
+    G.skSeen = n;
+    if (n >= 1 && P.cds[0] === 0) hintOnce('skill', '技能有冷卻；技能打中也會削減破防值');
   },
   waitAction(B, again) {
     this.battleRefresh(B);
@@ -1220,6 +1496,8 @@ const UI = {
     return new Promise(res => { actResolve = a => { actResolve = null; $('#ctrl-battle').classList.remove('ready'); res(a); }; });
   },
   float(u, text, cls) {
+    const snd = {'落空': 'miss', '破防！': 'shatter', '完美防禦': 'perfect', '暈眩': 'clang', '連擊中斷': 'comboBreak'}[text];
+    if (snd) AU.sfx(snd); else if (cls === 'heal' && u.isP) AU.sfx('heal');
     const el = document.createElement('div');
     el.className = 'float ' + (cls || '') + (u.isP ? ' onp' : ' one');
     el.textContent = text;
@@ -1229,11 +1507,27 @@ const UI = {
   },
   log(t) { const l = $('#log'); l.textContent = t; },
   attackAnim() { scene.wpnKick = 1; },
-  hitEnemy(crit) { scene.monShake = crit ? 1.6 : 1; scene.monFlash = 1; },
-  hitPlayer() { scene.playerHit = 1; $('#scr-game').classList.remove('shake'); void $('#scr-game').offsetWidth; $('#scr-game').classList.add('shake'); },
+  // 打擊停頓：一般 40ms、爆擊或弱點 70ms、破防 120ms；怪物白閃只閃怪物本身
+  hitEnemy(crit, lv = 0) {
+    scene.monShake = lv === 2 ? 2 : crit ? 1.6 : 1; scene.monFlash = 1;
+    if (window.__fast) return Promise.resolve();
+    vib(lv === 2 ? 40 : crit ? 25 : 12);
+    return sleep([40, 70, 120][lv]);
+  },
+  // 只晃動戰鬥畫面：依傷害佔最大生命的比例晃 2／4／6px
+  hitPlayer(frac = 0.1, heavy = false) {
+    scene.playerHit = 1;
+    AU.sfx(heavy ? 'heavy' : 'hurt');
+    const v = $('#view-wrap'); v.style.setProperty('--shk', (frac >= 0.25 ? 6 : frac >= 0.1 ? 4 : 2) + 'px');
+    v.classList.remove('shake'); void v.offsetWidth; v.classList.add('shake');
+    vib(heavy ? 80 : frac >= 0.25 ? 60 : 20);
+  },
+  weakHit() { hintOnce('weak', '打中弱點：傷害提高，還會削減破防值'); },
+  comboBreak() { hintOnce('combobreak', '被攻擊打中就會中斷連擊，閃開或先打倒敵人才能保住'); },
+  breakFx() { scene.breakFx = 1; },
   enemyAttackAnim() { scene.special = 0.5; },
   enemySpecial() { scene.special = 1; },
-  skillBanner(name) { const b = $('#skill-banner'); b.textContent = name; b.hidden = false; b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); setTimeout(() => b.hidden = true, 900); },
+  skillBanner(name) { AU.sfx('skill'); const b = $('#skill-banner'); b.textContent = name; b.hidden = false; b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); setTimeout(() => b.hidden = true, 900); },
   chooseStat,
 };
 
@@ -1246,7 +1540,9 @@ function swipe(el, cb) {
   el.addEventListener('touchend', e => {
     if (e.target.closest('[data-tip]')) return;
     const t = e.changedTouches[0], dx = t.clientX - sx, dy = t.clientY - sy;
-    if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) { cb('tap'); return; }
+    const m = Math.max(Math.abs(dx), Math.abs(dy));
+    if (m < 14) { if (Date.now() - t0 <= 500) cb('tap'); return; }   // 點擊：移動 14px 內且 0.5 秒內放開；長按不算
+    if (m < 28) return;
     if (Math.abs(dy) > Math.abs(dx)) cb(dy < 0 ? 'u' : 'd'); else cb(dx < 0 ? 'l' : 'r');
   });
 }
@@ -1254,7 +1550,7 @@ function initInput() {
   $('#btn-l').onclick = () => go('l'); $('#btn-f').onclick = () => go('f'); $('#btn-r').onclick = () => go('r');
   swipe($('#view-wrap'), d => {
     const mode = $('#scr-game').dataset.mode;
-    if (mode === 'explore') { if (d === 'u') go('f'); if (d === 'l') go('l'); if (d === 'r') go('r'); }
+    if (mode === 'explore') { if (d === 'u') go('f'); if (d === 'l') go('l'); if (d === 'r') go('r'); if (d === 'd' && !busy) toast('無法後退'); }
     else if (d === 'tap') act({type: 'attack'});
     else if (d === 'd') act({type: 'guard'});
   });
@@ -1272,7 +1568,8 @@ function initInput() {
     const mode = $('#scr-game').dataset.mode, k = e.key.toLowerCase();
     if (mode === 'explore') {
       if (k === 'w' || k === 'arrowup') go('f'); else if (k === 'a' || k === 'arrowleft') go('l'); else if (k === 'd' || k === 'arrowright') go('r');
-      else if (k === 'e') openEquip(); else if (k === 'i') openInventory(false); else return;
+      else if (k === 'e') openEquip(); else if (k === 'i') openInventory(false);
+      else if (k === 's' || k === 'arrowdown') { if (!busy) toast('無法後退'); } else return;
     } else {
       if (k === ' ' || k === 'enter' || k === 'w' || k === 'arrowup') act({type: 'attack'});
       else if (k === 's' || k === 'arrowdown') act({type: 'guard'});

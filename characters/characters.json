@@ -50,7 +50,7 @@
   "hero": "凱",
   "desc": "身手敏捷，擅長爆擊與閃避。",
   "base_stats": {
-   "hp": 85,
+   "hp": 110,
    "atk": 7,
    "def": 4,
    "spd": 15,
@@ -72,10 +72,10 @@
   "hero": "馬林",
   "desc": "以魔力轟擊敵人，攻擊力極高但身體虛弱。",
   "base_stats": {
-   "hp": 75,
+   "hp": 100,
    "atk": 10,
-   "def": 3,
-   "spd": 9,
+   "def": 5,
+   "spd": 11,
    "crit": 5,
    "eva": 4
   },
@@ -116,7 +116,7 @@
   "hero": "艾莉亞",
   "desc": "優雅的細劍使，連擊與爆擊兼具。",
   "base_stats": {
-   "hp": 90,
+   "hp": 100,
    "atk": 8,
    "def": 5,
    "spd": 14,
@@ -136,10 +136,10 @@
   "sex": "女",
   "class_name": "聖女",
   "hero": "露西",
-  "desc": "受神祝福的祭司，藥水效果加倍。",
+  "desc": "受神祝福的祭司，藥水效果提升。",
   "base_stats": {
    "hp": 95,
-   "atk": 6,
+   "atk": 7,
    "def": 6,
    "spd": 9,
    "crit": 3,
@@ -150,7 +150,7 @@
   "image_pixel": "images/pixel/cleric.png",
   "passive": {
    "name": "神之祝福",
-   "effect": "回復藥水的效果 ×2"
+   "effect": "回復藥水的效果 ×1.5"
   }
  },
  {
@@ -172,7 +172,7 @@
   "image_pixel": "images/pixel/witch.png",
   "passive": {
    "name": "生命汲取",
-   "effect": "所有攻擊回復造成傷害的 8%"
+   "effect": "所有攻擊回復造成傷害的 5%"
   }
  },
  {
@@ -182,7 +182,7 @@
   "hero": "菲娜",
   "desc": "精靈弓手，箭無虛發，閃避率高。",
   "base_stats": {
-   "hp": 90,
+   "hp": 110,
    "atk": 8,
    "def": 4,
    "spd": 12,
