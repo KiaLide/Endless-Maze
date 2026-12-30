@@ -499,3 +499,9 @@ small.pick-need { font-size: .8em; }
 .acc-act.smelt { background: transparent; border-style: dashed; }
 .acc-pick .win-line { text-align: left; }
 .modal-btns .btn.ghost { background: transparent; color: var(--dim); border-color: #3a3045; }
+.modal-card:has(.acc-pick) .modal-btns { position: sticky; bottom: -14px; margin: 8px -16px -14px; padding: 10px 16px 14px; background: var(--panel); border-top: 1px solid #3a3045; }
+@media (max-width: 420px) {
+  .acc-slot { flex-direction: column; }
+  .acc-btns { flex: none; flex-direction: row; gap: 10px; }
+  .acc-btns .acc-act { flex: 1 1 0; }
+}
