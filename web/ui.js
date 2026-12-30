@@ -629,18 +629,19 @@ async function startRun(cls, daily) {
   refreshHud();
   hintOnce('route', '三條路各寫著會遇到什麼，滑動或點按鈕選一條');
 }
-// 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失
-function hintOnce(key, text) {
+// 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失；stay 的提示留到玩家下一個動作
+function hintOnce(key, text, stay) {
   let seen = {}; try { seen = JSON.parse(localStorage.getItem('em-hints') || '{}'); } catch (e) {}
   if (seen[key]) return;
   seen[key] = 1; try { localStorage.setItem('em-hints', JSON.stringify(seen)); } catch (e) {}
   const h = $('#hint-line'); if (!h) return;
-  h.textContent = text; h.hidden = false; clearTimeout(hintOnce.t);
-  hintOnce.t = setTimeout(() => { h.hidden = true; }, 2500);
+  h.textContent = text; h.hidden = false; clearTimeout(hintOnce.t); hintOnce.stay = !!stay;
+  if (!stay) hintOnce.t = setTimeout(() => { h.hidden = true; }, 2500);
 }
 
 let busy = false;
 function setMode(m) {
+  if (hintOnce.stay) { hintOnce.stay = false; const h = $('#hint-line'); if (h) h.hidden = true; }
   if (m === 'explore' && !(B && B.result === 'lose')) exploreMusic();
   $('#ctrl-explore').hidden = m !== 'explore';
   $('#ctrl-battle').hidden = m !== 'battle';
@@ -1492,8 +1493,8 @@ const UI = {
       ie.textContent = (mythic('ranger') ? '先見：' : '下一步：') + ii.text;
       if (ii.warn && B._warned !== E.intent) { B._warned = E.intent; AU.sfx('warn'); }
       ie.classList.toggle('warn', ii.warn); ie.classList.toggle('lethal', ii.lvl === 'lethal'); ie.classList.toggle('danger', ii.lvl === 'danger');
-      if (E.intent && (E.intent.k === 'charge')) hintOnce('charge', '敵人在蓄力：下一下會很痛，可以防禦或打斷');
-      if (E.intent && E.intent.k === 'heavy') hintOnce('perfect', '敵人下一下是蓄力重擊：現在防禦，就是減傷更多的「完美防禦」');
+      if (E.intent && (E.intent.k === 'charge')) hintOnce('charge', '敵人在蓄力：下一下會很痛，可以防禦或打斷', true);
+      if (E.intent && E.intent.k === 'heavy') hintOnce('perfect', '敵人下一下是蓄力重擊：現在防禦，就是減傷更多的「完美防禦」', true);
     }
     const potion = G.inv.some(x => ITEMS[x.id] && ITEMS[x.id].category === '回復');
     $('#bt-item').classList.toggle('glow', !!(ii && ii.lvl && potion));
@@ -1613,7 +1614,7 @@ const UI = {
   chooseStat,
 };
 
-function act(a) { if (actResolve) actResolve(a); }
+function act(a) { if (hintOnce.stay) { hintOnce.stay = false; const h = $('#hint-line'); if (h) h.hidden = true; } if (actResolve) actResolve(a); }
 
 // ============ 輸入 ============
 function swipe(el, cb) {
