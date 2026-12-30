@@ -315,8 +315,18 @@ function makeDrop(kind, loot) {
 }
 // 熔煉：吃掉新裝備，讓目前同欄位的裝備數值 +5%，最多到 130%
 const SMELT_MAX = 1.3;
-function canSmelt(type, slot) { const c = G[slot || type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
-function smelt(type, slot) { const c = G[slot || type]; c.roll = Math.min(SMELT_MAX, Math.round((c.roll + 0.05) * 100) / 100); }
+// 飾品主數值不會再增加時就算到上限，不給熔煉（避免白熔）
+function canSmelt(type, slot) { const c = G[slot || type]; if (!c || c.roll >= SMELT_MAX - 1e-9) return false;
+  if (type !== 'acc') return true; const m = ACCS[c.idx].main_stat; return accStats({...c, roll: smeltRoll('acc', c)})[m] > accStats(c)[m]; }
+// 熔煉後的數值：+5%；飾品主數值小，四捨五入後沒變時再往上加，保證主數值至少多 1（到上限為止）
+function smeltRoll(type, c) {
+  const step = r => Math.min(SMELT_MAX, Math.round(r * 100) / 100);
+  let r = step(c.roll + 0.05);
+  if (type === 'acc') { const m = ACCS[c.idx].main_stat, before = accStats(c)[m];
+    while (r < SMELT_MAX - 1e-9 && accStats({...c, roll: r})[m] <= before) r = step(r + 0.01); }
+  return r;
+}
+function smelt(type, slot) { const c = G[slot || type]; c.roll = smeltRoll(type, c); }
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%
 function itemBasePrice(id) {
   const it = ITEMS[id];
@@ -343,7 +353,8 @@ function equipStats(type, item) {
   return {};
 }
 function statLine(s) {
-  return Object.entries(s).filter(([k, v]) => v).map(([k, v]) =>
+  const ord = ['hp', 'atk', 'def', 'spd', 'crit', 'eva'], at = k => ord.includes(k) ? ord.indexOf(k) : 99;   // 數值固定順序，方便上下比較
+  return Object.entries(s).filter(([k, v]) => v).sort((a, b) => at(a[0]) - at(b[0])).map(([k, v]) =>
     `${STAT_NAMES[k] || k} ${v > 0 ? '+' : ''}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}`).join('、');
 }
 function rarityOf(type, item) {

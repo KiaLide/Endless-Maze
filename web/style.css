@@ -482,3 +482,26 @@ small.pick-need { font-size: .8em; }
 
 .cmp-row.slots .cmp-card:last-child { border-color: #050308; box-shadow: inset 0 0 0 1px #3a3045; }   /* 兩個現有飾品欄不是「新的」，不加金框 */
 .skills li b { white-space: nowrap; flex-shrink: 0; }   /* 技能名不折行 */
+/* 兩格都滿時的飾品畫面：新的一整條在上，兩個飾品欄各一列，按鈕貼在該列右邊 */
+.acc-new, .acc-slot { background: #0f0b14; border: 2px solid #050308; box-shadow: inset 0 0 0 1px #3a3045; border-radius: 4px; padding: 8px; font-size: 13px; }
+.acc-new { box-shadow: inset 0 0 0 1px var(--gold); }
+.acc-lab { font-size: 12px; color: var(--dim); }
+.acc-sub { margin: 10px 0 4px; font-size: 12px; color: var(--dim); }
+.acc-slot { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; }
+.acc-info { flex: 1 1 auto; min-width: 0; }
+.acc-btns { flex: 0 0 112px; display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; }
+.acc-act { padding: 8px 6px; font-size: 14px; line-height: 1.3; min-height: 44px; }
+.acc-act small { display: block; font-size: 11px; color: var(--dim); font-weight: 400; }
+.acc-pick .affix.off { color: var(--dim); }
+.acc-pick .tag.warn { color: #e7b04b; }
+.delta .dl { color: var(--dim); }
+.acc-act.smelt { background: transparent; border-style: dashed; }
+.acc-pick .win-line { text-align: left; }
+.modal-btns .btn.ghost { background: transparent; color: var(--dim); border-color: #3a3045; }
+.modal-card:has(.acc-pick) .modal-btns { position: sticky; bottom: -14px; margin: 8px -16px -14px; padding: 10px 16px 14px; background: var(--panel); border-top: 1px solid #3a3045; }
+.acc-pick { container-type: inline-size; }
+@container (max-width: 400px) {
+  .acc-slot { flex-direction: column; }
+  .acc-btns { flex: none; flex-direction: row; gap: 10px; }
+  .acc-btns .acc-act { flex: 1 1 0; }
+}
