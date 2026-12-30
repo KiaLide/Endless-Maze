@@ -106,8 +106,19 @@ function hasAcc(name) { return !!accOf(name); }
 function accOwn(name) { const a = accOf(name); return !!a && ACCS[a.idx].class_id === G.cls; }
 function accScale(name) { return accOwn(name) ? 1 : 0.75; }   // 非本職飾品：詞條 ×0.75（針對技能的部分本來就不會觸發）
 // 會把防禦換成別的動作的飾品：一次只能帶一件
-const ACC_GUARD = ['城塞之心', '月影耳墜', '居合之鍔', '魔力護盾', '狂戰士之血', '氣功念珠', '鷹眼單片鏡'];
-const isGuardAcc = it => !!it && ACC_GUARD.includes(ACCS[it.idx].name);
+// 會改掉防禦的飾品，條件和 battle.js 的 guardKind 一致：鷹眼單片鏡、氣功念珠只有本職才會改
+const ACC_GUARD = ['城塞之心', '月影耳墜', '居合之鍔', '魔力護盾', '狂戰士之血'], ACC_GUARD_OWN = ['氣功念珠', '鷹眼單片鏡'];
+const isGuardAcc = it => !!it && (ACC_GUARD.includes(ACCS[it.idx].name) || ACC_GUARD_OWN.includes(ACCS[it.idx].name) && ACCS[it.idx].class_id === G.cls);
+// 這兩件要靠「防禦中」才會發揮；魔力護盾、本職氣功念珠的防禦不會進入防禦中
+const ACC_NEED_GUARD = ['鐵壁戒指', '守誓者之盾'];
+const noGuardState = it => !!it && (ACCS[it.idx].name === '魔力護盾' || ACCS[it.idx].name === '氣功念珠' && ACCS[it.idx].class_id === G.cls);
+// 新飾品和另一格的飾品是否互相抵消；回傳 [不會發揮的那件, 造成的那件] 或 null
+function accClash(it, other) {
+  if (!it || !other) return null;
+  if (ACC_NEED_GUARD.includes(ACCS[it.idx].name) && noGuardState(other)) return [it, other];
+  if (noGuardState(it) && ACC_NEED_GUARD.includes(ACCS[other.idx].name)) return [other, it];
+  return null;
+}
 // 新飾品會放進哪一格：空格、或唯一能換的那格；兩格都滿又沒有限制時回傳 null，由玩家選
 function accTarget(it) {
   const same = ACC_SLOTS.find(k => G[k] && G[k].idx === it.idx); if (same) return same;

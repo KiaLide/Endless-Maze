@@ -156,7 +156,7 @@ async function startBattle(kind, loot) {
     stolen: 0, phase: 1, cursed: false, body: MON_BODY[m.name] || '肉體', venom: 0, pain: [], future: []};
   E.breakMax = E.breakV = m.rank === '基本' && G.floor <= EARLY_FLOORS ? EARLY_BREAK : BREAK_MAX[m.rank] || 2;
   // 每局第一場戰鬥：敵人第一次行動必定蓄力，教玩家用防禦擋下（完美防禦）
-  if (!G.taughtGuard && !G.kills && m.rank === '基本' && !E.fx.randomAct) { G.taughtGuard = true; E.teach = true; }
+  if (!G.taughtGuard && !G.kills && m.rank === '基本' && !E.fx.randomAct && !accList().some(a => isGuardAcc(a) && ACCS[a.idx].name !== '狂戰士之血') && !hasAcc('巨人腕環')) { G.taughtGuard = true; E.teach = true; }   // 防禦被飾品改掉，或第一下就會打斷蓄力時，不教
   if (E.fx.mirror) {
     for (const k of ['atk', 'def', 'spd']) E[k] = Math.max(E[k], Math.round(P[k] * E.fx.mirror));
     E.maxHp = E.hp = Math.max(E.hp, Math.round(P.maxHp * E.fx.mirror * 3));
@@ -303,7 +303,7 @@ function attackRoll(att, def, mult, o = {}) {
   // 命中
   let miss = false;
   // 「必定爆擊」也必定命中，不會落空
-  const sureCrit = att.isP && (o.forceCrit || stHas(att, 'nextCrit'));
+  const sureCrit = att.isP && (o.forceCrit || stHas(att, 'nextCrit')) && !(!def.isP && def.fx.critImmune);   // 爆不了的敵人照常判命中
   if (!o.sure && !sureCrit) {
     let eva = evaOf(def);
     if (!att.isP && att.fx.halfEva) eva /= 2;
@@ -1041,13 +1041,13 @@ async function eHit(mult, o = {}) {
   let d = r.dmg;
   const big = o.heavy || o.special;
   // 完全擋下、延後承受的傷害不會消耗護盾
-  let oathHit = false;
+  let oathHit = false, perfect = false;
   if (big && oathReady()) { oathHit = true; d = 0; UI.float(P, '完全擋下', 'status'); UI.log('守誓之盾擋下了這一擊！'); }
   else {
     if (big && hasAcc('鐵布衫')) { d *= 1 - 0.5 * accScale('鐵布衫'); E.gauge -= 50; UI.log('鐵布衫硬吃下來，反震延後了敵人的行動'); }
     // 完美防禦：防禦中擋下蓄力重擊或強力攻擊，傷害改為 −75%，並削減敵人破防值 1
     if (big && stHas(P, 'guard') && !hasAcc('城塞之心')) {
-      d *= 0.5; UI.float(P, '完美防禦', 'status'); UI.log('完美防禦！');
+      d *= 0.5; perfect = true; UI.float(P, '完美防禦', 'status'); UI.log('完美防禦！');
       if (!stHas(E, 'broken')) { E.breakV -= 1; if (E.breakV <= 0) doBreak(E); }
     }
     d = applyTakenMods(P, d);
@@ -1070,7 +1070,7 @@ async function eHit(mult, o = {}) {
   }
   if (oathHit && !B.over) { UI.log('守誓反擊！'); await pHit(1.5 * accScale('守誓者之盾'), {sure: true}); }
   P.noDmgTurns = 0; if (hasAcc('龍紋腰帶')) P.dragonStack = 0;
-  UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer(d / P.maxHp, o.heavy || o.boom);
+  UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer(d / P.maxHp, (o.heavy || o.boom) && !perfect && !oathHit);   // 擋下來時不放重擊聲
   if (E.fx.lifesteal) healUnit(E, d * E.fx.lifesteal);
   // 命中後的附加效果
   const oh = E.fx.onHit || {};
