@@ -991,7 +991,7 @@ function smeltGain(k) {
 async function accSlotModal(it, mode) {
   const rows = ACC_SLOTS.map(k => {
     const acts = [[mode.price ? `付 ${mode.price} 換上` : '換上新的', k, `舊的換成 ${sellValue('acc', G[k])} 金幣`]];
-    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉，${smeltGain(k)}`, 'smelt']);
+    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉<br>${smeltGain(k)}`, 'smelt']);
     return accSlotRow(k, it, acts);
   }).join('');
   const p = modal(`<div class="cmp acc-pick">${mode.head ? `<p class="win-line">${mode.head}</p>` : ''}<h3>${mode.title}</h3>
