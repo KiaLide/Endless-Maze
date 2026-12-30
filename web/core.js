@@ -316,7 +316,15 @@ function makeDrop(kind, loot) {
 // 熔煉：吃掉新裝備，讓目前同欄位的裝備數值 +5%，最多到 130%
 const SMELT_MAX = 1.3;
 function canSmelt(type, slot) { const c = G[slot || type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
-function smelt(type, slot) { const c = G[slot || type]; c.roll = Math.min(SMELT_MAX, Math.round((c.roll + 0.05) * 100) / 100); }
+// 熔煉後的數值：+5%；飾品主數值小，四捨五入後沒變時再往上加，保證主數值至少多 1（到上限為止）
+function smeltRoll(type, c) {
+  const step = r => Math.min(SMELT_MAX, Math.round(r * 100) / 100);
+  let r = step(c.roll + 0.05);
+  if (type === 'acc') { const m = ACCS[c.idx].main_stat, before = accStats(c)[m];
+    while (r < SMELT_MAX - 1e-9 && accStats({...c, roll: r})[m] <= before) r = step(r + 0.01); }
+  return r;
+}
+function smelt(type, slot) { const c = G[slot || type]; c.roll = smeltRoll(type, c); }
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%
 function itemBasePrice(id) {
   const it = ITEMS[id];
