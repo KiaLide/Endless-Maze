@@ -343,7 +343,8 @@ function equipStats(type, item) {
   return {};
 }
 function statLine(s) {
-  return Object.entries(s).filter(([k, v]) => v).map(([k, v]) =>
+  const ord = ['hp', 'atk', 'def', 'spd', 'crit', 'eva'], at = k => ord.includes(k) ? ord.indexOf(k) : 99;   // 數值固定順序，方便上下比較
+  return Object.entries(s).filter(([k, v]) => v).sort((a, b) => at(a[0]) - at(b[0])).map(([k, v]) =>
     `${STAT_NAMES[k] || k} ${v > 0 ? '+' : ''}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}`).join('、');
 }
 function rarityOf(type, item) {
