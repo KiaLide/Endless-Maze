@@ -33,7 +33,7 @@ function spr(key, scale = 2, frame = 0, extra = '') {
 function equipIcon(type, item, scale = 2) {
   if (type === 'weapon') return spr('wstrip:' + item.cls, scale, item.tier - 1);
   if (type === 'armor') return spr('misc:armor_' + item.set, scale);
-  if (type === 'acc') return spr(item.idx % 2 ? 'misc:acc_amulet' : 'misc:acc_ring', scale);
+  if (type === 'acc') return spr('misc:acc' + item.idx, scale);
   return spr(itemIcon(item), scale);
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
@@ -51,6 +51,40 @@ const SKILL_BRIEF = {
   ranger0: '精準射擊，必定命中。', ranger1: '射擊並讓敵人長時間中毒。', ranger2: '大量箭矢連續落下。',
   monk0: '快速的多段連打。', monk1: '回復生命並在數回合內提升防禦。', monk2: '一陣百裂拳後接上昇龍收尾。',
 };
+// 飾品簡介（選擇畫面用，一句白話、不寫數值；完整詞條在裝備頁與說明頁）
+const ACC_BRIEF = [
+  '連續普通攻擊會越砍越多下，用技能或防禦就重新累積。', '防禦時被打會自動反擊，擋下重擊還能讓格擋反擊馬上再用。', '敵人蓄力時，你的攻擊必定爆擊而且更痛。', '吃下重擊後，下一擊傷害翻倍並直接削減破防。', '每次爆擊都讓一個技能更快冷卻好。',
+  '防禦改為架盾，擋得比一般防禦更多，擋下的力量加到下一擊。', '速度比敵人快時，第一擊會把敵人的行動條撞回去。', '防禦時能完全擋下重擊和強力攻擊，並且反擊。', '每被打一次就累積審判，用技能時一次釋放。', '生命快見底時會回一大口血，之後幾回合傷害減半，每場一次。',
+  '敵人剛出完手、還沒準備好時，你的攻擊必定爆擊。', '戰鬥一開始就能先出手，速度也一定比敵人快。', '普通攻擊會疊毒，死角突刺一次引爆。', '閃過攻擊後，下一擊必定爆擊。', '普通攻擊有機會偷到道具，暗商也賣得更便宜。',
+  '普通攻擊有機會點燃敵人，火球術打中會引爆灼燒。', '冰霜新星凍得更久，打凍住的敵人會碎冰並受雙倍傷害；頭目不會被凍住。', '輪流使用不同技能會累積電荷，集滿就降下落雷。', '每用一次技能，其他技能就更快冷卻好。', '防禦改為張開護盾，但不再減半傷害；護盾還在時技能更痛。',
+  '血越少打越痛，瀕死時防禦改為怒吼，下一擊必定爆擊並吸血。', '受到的傷害會記下來，之後靠攻擊吸回來。', '普通攻擊能打斷敵人蓄力，讓小怪和精英暈眩。', '嗜血狂怒時攻擊會吸血，血越少吸越多。', '狂戰旋風多砍一下，打倒敵人時回血。',
+  '補血補過頭的部分會變成神聖傷害打向敵人。', '每次回血累積聖印，下一擊一次用掉，還能無視護盾。', '喝藥水補過頭的部分會化成守護天使，替你擋下攻擊。', '女神審判冷卻更短，生命全滿時傷害更高。', '治癒祈禱額外給你一層護盾。',
+  '每次閃過攻擊，行動條立刻往前衝。', '防禦改為見切架式，必定閃開重擊並反擊。', '每次攻擊疊一層薔薇，薔薇終舞一次綻放。', '連續幾回合沒被打到，下一擊傷害翻倍。', '防禦後的下一擊，和每場的第一擊，必定爆擊。',
+  '吸取溢出的生命會變成血契，讓下一個技能更痛。', '普通攻擊會延長詛咒，被詛咒的敵人蓄力會失敗並遭到反噬。', '深淵召喚的召喚物留得更久。', '敵人身上的中毒、灼燒越多種，你打得越痛。', '遇到壞事件時，壞效果減半。',
+  '防禦改為瞄準，下一次瞄準射擊必定爆擊且傷害翻倍。', '中毒的敵人會變慢，出手延後。', '流星箭雨冷卻更短，趁敵人蓄力時放還能打斷。', '開場先出手且第一擊更痛，敵人一蓄力你就搶先行動。', '打倒敵人時會多掉道具。',
+  '普通攻擊改為連打兩下，並讓連環拳更快冷卻好。', '防禦改為運氣，回血並累積氣，但不減傷；氣讓氣功護體更持久。', '每回合傷害越來越高，被打中就重新累積。', '閃過攻擊時回血，下一擊更痛。', '吃下重擊時傷害大減，反震讓敵人出手延後。',
+];
+// 選擇畫面的卡片：圖示、名稱、流派（或武器種類）、一句白話；頭目寶物多一句與目前裝備的比較
+function pickCard(k, type, it, verdict) {
+  const r = rarityOf(type, it);
+  let sub, line;
+  if (type === 'acc') { sub = ACCS[it.idx].style; line = ACC_BRIEF[it.idx] || ''; }
+  else { const cur = G.weapon; sub = CHAR[it.cls].weapon_type; line = cur ? `會換掉你現在的「${equipName('weapon', cur)}」。` : ''; if (it.tier === 20 || it.myth) line += `附帶神話效果「${MYTHIC[it.cls].name}」。`; }
+  return `<div class="pick-card" data-k="${k}" role="button" tabindex="0"><div class="pick-ic">${equipIcon(type, it, 2)}</div><div class="pick-tx"><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${sub}</small><p>${line}</p>${verdict ? `<p class="pick-v v-${verdict.k}">${verdict.text}</p>` : ''}</div></div>`;
+}
+// 選擇畫面：點卡片選中，再按唯一的主按鈕確定；回傳選中的索引
+async function pickModal(html, label) {
+  let sel = -1;
+  const done = modal(html, [[label, 'ok', 'primary']], 'wide pick');
+  const btn = $('#modal-btns button'); if (btn) { btn.disabled = true; btn.textContent = '先點一張卡'; }
+  const cards = [...$('#modal-body').querySelectorAll('.pick-card')];
+  const choose = c => { if (modalLocked()) return; sel = +c.dataset.k; cards.forEach(x => x.classList.toggle('on', x === c)); if (btn) { btn.disabled = false; btn.textContent = label; } AU.sfx('tap'); };
+  cards.forEach(c => { c.onclick = () => choose(c); c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(c); } }; });
+  if (window.__fast) { sel = 0; if (btn) btn.disabled = false; }
+  await done;
+  AU.sfx('buy');
+  return sel;
+}
 // 第 20 階神話武器的特殊效果說明（不受非本職影響）
 function mythicLine(it, tag = 'p') { if (it.tier !== 20 && !it.myth) return ''; const m = MYTHIC[it.cls]; return `<${tag} class="affix">神話・${m.name}：${m.text}（不受非本職影響）</${tag}>`; }
 // 狀態說明（只寫效果，不寫數值）
@@ -584,9 +618,8 @@ async function startRun(cls, daily) {
     const pool = ownAccPool().slice();
     for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
     const opts = pool.slice(0, 3).map(idx => ({idx, roll: rollRoll()}));
-    const v = await modal(`<div class="cmp"><h3>選一件飾品出發</h3><p class="desc small">決定這一局的流派</p>
-      <div class="cmp-row boss-row">${opts.map(o => `<div class="boss-opt">${cmpCard(ACCS[o.idx].style, 'acc', o)}</div>`).join('')}</div></div>`,
-      opts.map((o, k) => [ACCS[o.idx].style, k, '']), 'wide');
+    const v = await pickModal(`<div class="cmp"><h3>選一件飾品出發</h3><p class="desc small">決定這一局的流派</p>
+      <div class="pick-list">${opts.map((o, k) => pickCard(k, 'acc', o)).join('')}</div></div>`, '出發');
     withMaxHpChange(() => { G.acc = opts[v]; });
     G.hp = maxHp();
   } finally { busy = false; }
@@ -913,7 +946,7 @@ function powerScore(type, it) {
 function verdictOf(type, it) {
   const cur = curEquip(type);
   if (!cur) return {k: 'up', text: '目前這一欄是空的，直接裝上'};
-  if (type === 'acc' && ACCS[it.idx].style !== ACCS[cur.idx].style) return {k: 'mix', text: '流派不同，看你想走哪個方向'};
+  if (type === 'acc') return {k: 'mix', text: ACCS[it.idx].style === ACCS[cur.idx].style ? `和你現在的「${equipName('acc', cur)}」同流派，會換掉它` : `會換掉你現在的「${equipName('acc', cur)}」（${ACCS[cur.idx].style}）`};
   const r = powerScore(type, it) / powerScore(type, cur);
   if (r > 1.03) return {k: 'up', text: '整體較強'};
   if (r < 0.97) return {k: 'down', text: '整體較弱'};
@@ -947,11 +980,11 @@ function equipNew(type, item) {
 }
 // 頭目獎勵：本職武器，或兩件本職飾品挑一件
 async function takeBossDrop(d, head) {
-  AU.sfx('drop', {rare: 4});
-  const cards = d.options.map((o, k) => `<div class="boss-opt">${cmpCard(k === 0 ? '武器' : '飾品', o.type, o.item, curEquip(o.type))}<p class="verdict v-${verdictOf(o.type, o.item).k}">${verdictOf(o.type, o.item).text}</p></div>`).join('');
-  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>頭目的寶物（三選一）</h3>
-    <div class="cmp-row boss-row">${cards}</div></div>`,
-    d.options.map((o, k) => [`拿${k === 0 ? '武器' : equipName(o.type, o.item)}`, k, k === 0 ? 'primary' : '']), 'wide');
+  { const rr = Math.max(...d.options.map(o => ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(o.type, o.item))));
+    if (rr >= 5 || d.options.some(o => o.item && o.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
+  const cards = d.options.map((o, k) => pickCard(k, o.type, o.item, verdictOf(o.type, o.item))).join('');
+  const v = await pickModal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>頭目的寶物</h3><p class="desc small">三件選一件帶走</p>
+    <div class="pick-list">${cards}</div></div>`, '拿走');
   const o = d.options[v];
   equipNew(o.type, o.item);
   refreshHud();

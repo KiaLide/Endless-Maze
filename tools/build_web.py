@@ -4,6 +4,8 @@
 用法：python3 tools/build_web.py <DCSS rltiles 資料夾>
 """
 import json, os, sys, glob
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from acc_icons import ACC_TILE   # 50 件飾品各自的圖示
 from PIL import Image
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -84,6 +86,7 @@ def main():
     tiles = {}   # key -> Image
     for n, t in MON_TILE.items(): tiles['mon:' + n] = Image.open(find('mon/' + t if not t.startswith('..') else t[3:])).convert('RGBA')
     for k, t in MISC_TILE.items(): tiles['misc:' + k] = Image.open(find(t)).convert('RGBA')
+    for i, t in enumerate(ACC_TILE): tiles['misc:acc%d' % i] = Image.open(os.path.join(RL, t + '.png')).convert('RGBA')
     for reg, ts in SCENE_TILE.items():
         for i, t in enumerate(ts): tiles['scene:%s:%d' % (reg, i)] = Image.open(find(t)).convert('RGBA')
     chars = json.load(open(os.path.join(ROOT, 'characters/characters.json'), encoding='utf-8'))
