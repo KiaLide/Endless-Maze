@@ -68,10 +68,12 @@ const ACC_BRIEF = [
 function pickCard(k, type, it, verdict) {
   const r = rarityOf(type, it);
   let sub, line;
-  if (type === 'acc') { sub = ACCS[it.idx].style; line = ACC_BRIEF[it.idx] || ''; }
+  if (type === 'acc') { sub = ACCS[it.idx].style; line = ACC_BRIEF[it.idx] || ''; const nd = accNeed(it.idx); if (nd) line += `<span class="pick-need">${needText(nd)}</span>`; }
   else { const cur = G.weapon; sub = CHAR[it.cls].weapon_type; line = cur ? `會換掉你現在的「${equipName('weapon', cur)}」。` : ''; if (it.tier === 20 || it.myth) line += `附帶神話效果「${MYTHIC[it.cls].name}」。`; }
   return `<div class="pick-card" data-k="${k}" role="button" tabindex="0"><div class="pick-ic">${equipIcon(type, it, 2)}</div><div class="pick-tx"><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${sub}</small><p>${line}</p>${verdict ? `<p class="pick-v v-${verdict.k}">${verdict.text}</p>` : ''}</div></div>`;
 }
+// 飾品主要效果還用不到時的說明
+function needText(nd) { return nd.skill ? `第 ${nd.floor} 層學會「${nd.skill}」後才會發揮。` : `第 ${nd.floor} 層學會第二個技能後才會發揮。`; }
 // 選擇畫面：點卡片選中，再按唯一的主按鈕確定；回傳選中的索引
 async function pickModal(html, label) {
   let sel = -1;
@@ -142,7 +144,7 @@ function sureCrit() {
 // 攻擊按鈕說明：依飾品變化
 function attackTip(P) {
   const t = ['攻擊：用目前的武器普通攻擊。'];
-  if (hasAcc('百裂綁手')) t.push(`普通攻擊改成打兩下${accOwn() ? '，每 3 次讓連環拳冷卻縮短' : ''}。`);
+  if (hasAcc('百裂綁手')) t.push(`普通攻擊改成打兩下${accOwn('百裂綁手') ? '，每 3 次讓連環拳冷卻縮短' : ''}。`);
   if (hasAcc('雙刃徽章')) t.push('連續普通攻擊會追加連斬。');
   if (hasAcc('蛇牙項鍊')) t.push('命中會讓敵人中毒並疊加。');
   if (hasAcc('熔岩寶珠')) t.push('命中有機會讓敵人灼燒。');
@@ -615,9 +617,10 @@ async function startRun(cls, daily) {
     let first = true; try { first = !localStorage.getItem('em-played'); localStorage.setItem('em-played', '1'); } catch (e) {}
     if (first) await modal(`<div class="banner">${spr('hero:' + cls, 2)}<h2>${REGIONS[0].name}</h2><p>${esc(G.name)}踏進了無盡迷宮。每一步只能選左、前、右。</p><p class="hint">手機：在畫面上往上、左、右滑動。電腦：方向鍵或 W、A、D。</p></div>`, [['出發', 1, 'primary']], 'center');
     // 開局飾品三選一：從本職 5 個流派中隨機抽 3 個
-    const pool = ownAccPool().slice();
-    for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-    const opts = pool.slice(0, 3).map(idx => ({idx, roll: rollRoll()}));
+    // 只抽開局就能發揮主要效果的；不夠 3 件才補，卡片上寫明第幾層才有效果
+    const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    const ready = shuffle(ownAccPool().filter(i => !accNeed(i))), later = shuffle(ownAccPool().filter(i => accNeed(i)));
+    const opts = [...ready, ...later].slice(0, 3).map(idx => ({idx, roll: rollRoll()}));
     const v = await pickModal(`<div class="cmp"><h3>選一件飾品出發</h3><p class="desc small">決定這一局的流派</p>
       <div class="pick-list">${opts.map((o, k) => pickCard(k, 'acc', o)).join('')}</div></div>`, '出發');
     withMaxHpChange(() => { G.acc = opts[v]; });
@@ -626,18 +629,19 @@ async function startRun(cls, daily) {
   refreshHud();
   hintOnce('route', '三條路各寫著會遇到什麼，滑動或點按鈕選一條');
 }
-// 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失
-function hintOnce(key, text) {
+// 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失；stay 的提示留到玩家下一個動作
+function hintOnce(key, text, stay) {
   let seen = {}; try { seen = JSON.parse(localStorage.getItem('em-hints') || '{}'); } catch (e) {}
   if (seen[key]) return;
   seen[key] = 1; try { localStorage.setItem('em-hints', JSON.stringify(seen)); } catch (e) {}
   const h = $('#hint-line'); if (!h) return;
-  h.textContent = text; h.hidden = false; clearTimeout(hintOnce.t);
-  hintOnce.t = setTimeout(() => { h.hidden = true; }, 2500);
+  h.textContent = text; h.hidden = false; clearTimeout(hintOnce.t); hintOnce.stay = !!stay;
+  if (!stay) hintOnce.t = setTimeout(() => { h.hidden = true; }, 2500);
 }
 
 let busy = false;
 function setMode(m) {
+  if (hintOnce.stay) { hintOnce.stay = false; const h = $('#hint-line'); if (h) h.hidden = true; }
   if (m === 'explore' && !(B && B.result === 'lose')) exploreMusic();
   $('#ctrl-explore').hidden = m !== 'explore';
   $('#ctrl-battle').hidden = m !== 'battle';
@@ -908,18 +912,19 @@ function offTag(type, it) {
   return '';
 }
 // 換上這件裝備後整體能力的變化（含城塞之心這類依其他能力計算的加成）
-function statsIfEquip(type, it) {
-  const key = type === 'weapon' ? 'weapon' : type === 'armor' ? 'armor' : 'acc', old = G[key];
+function statsIfEquip(type, it, slot) {
+  const key = type === 'weapon' ? 'weapon' : type === 'armor' ? 'armor' : slot || (it && accTarget(it)) || 'acc', old = G[key];
   G[key] = it; const s = baseStats(); G[key] = old; return s;
 }
-function deltaHtml(type, it, base) {
+function deltaHtml(type, it, base, slot) {
   const keys0 = ['hp', 'atk', 'def', 'spd', 'crit', 'eva'];
-  const sa = statsIfEquip(type, it), sb = statsIfEquip(type, base || null);
+  if (type === 'acc' && !slot) slot = accTarget(it) || 'acc';
+  const sa = statsIfEquip(type, it, slot), sb = statsIfEquip(type, base || null, slot);
   const a = Object.fromEntries(keys0.map(k => [k, sa[k]])), b = Object.fromEntries(keys0.map(k => [k, sb[k]]));
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => Math.round(((a[k] || 0) - (b[k] || 0)) * 10));
   return keys.length ? `<p class="delta">${keys.map(k => { const v = (a[k] || 0) - (b[k] || 0); return `<span class="${v > 0 ? 'up' : 'down'}">${STAT_NAMES[k] || k} ${v > 0 ? '▲+' : '▼'}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}</span>`; }).join('')}</p>` : '<p class="delta">數值與目前相同</p>';
 }
-function cmpCard(title, type, it, base) {
+function cmpCard(title, type, it, base, slot) {
   if (!it) return `<div class="cmp-card empty"><div class="cmp-title">${title}</div><p>（無）</p></div>`;
   const r = rarityOf(type, it);
   let extra = '';
@@ -927,11 +932,11 @@ function cmpCard(title, type, it, base) {
   if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職：技能詞條無效，其餘 ×0.75）'}</p><p class="affix">${a.affix}</p>`; }
   if (type === 'armor') extra = `<p class="tag">${ARMOR[it.set][0].set_name}・${ARMOR[it.set][0].type}</p>`;
   const tierT = type === 'acc' ? '' : `第 ${it.tier} 階・`;
-  const delta = base !== undefined && title !== '目前' ? deltaHtml(type, it, base) : '';
+  const delta = base !== undefined && title !== '目前' ? deltaHtml(type, it, base, slot) : '';
   return `<div class="cmp-card"><div class="cmp-title">${title}</div><div class="cmp-head">${equipIcon(type, it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${tierT}${r}・數值 ${Math.round(it.roll * 100)}%</small></div></div>
     <p class="sline">${statLine(equipStats(type, it))}</p>${delta}${extra}</div>`;
 }
-const curEquip = type => type === 'weapon' ? G.weapon : type === 'armor' ? G.armor : G.acc;
+const curEquip = (type, it) => type === 'weapon' ? G.weapon : type === 'armor' ? G.armor : it ? (accTarget(it) ? G[accTarget(it)] : null) : G.acc;
 
 // 換上之後整體強弱的一句話建議（含非本職武器的技能折扣、神話詞條）
 function powerScore(type, it) {
@@ -944,13 +949,34 @@ function powerScore(type, it) {
   return atk * b.spd * surv;
 }
 function verdictOf(type, it) {
+  if (type === 'acc') return accVerdict(it);
   const cur = curEquip(type);
   if (!cur) return {k: 'up', text: '目前這一欄是空的，直接裝上'};
-  if (type === 'acc') return {k: 'mix', text: ACCS[it.idx].style === ACCS[cur.idx].style ? `和你現在的「${equipName('acc', cur)}」同流派，會換掉它` : `會換掉你現在的「${equipName('acc', cur)}」（${ACCS[cur.idx].style}）`};
   const r = powerScore(type, it) / powerScore(type, cur);
   if (r > 1.03) return {k: 'up', text: '整體較強'};
   if (r < 0.97) return {k: 'down', text: '整體較弱'};
   return {k: 'mix', text: '有取捨'};
+}
+function accVerdict(it) {
+  const k = accTarget(it), cur = k && G[k];
+  if (!k) return {k: 'mix', text: '兩個飾品欄都滿了，選一件換掉'};
+  if (!cur) { const c = k === 'acc2' && accClash(it, G.acc);
+    if (c) return {k: 'down', text: `和「${equipName('acc', G.acc)}」一起帶時，「${equipName('acc', c[0])}」不會發揮（防禦被改掉了）`};
+    return {k: 'up', text: k === 'acc2' ? '放進空著的第二個飾品欄，兩件一起生效' : '目前飾品欄是空的，直接裝上'}; }
+  if (isGuardAcc(it) && isGuardAcc(cur) && G.slot2) return {k: 'mix', text: `兩件都會改掉防禦，只能帶一件：會換掉「${equipName('acc', cur)}」`};
+  if (k === 'acc2' || G.slot2) { const other = G[k === 'acc' ? 'acc2' : 'acc'], c = accClash(it, other);
+    if (c) return {k: 'down', text: `和「${equipName('acc', other)}」一起帶時，「${equipName('acc', c[0])}」不會發揮（防禦被改掉了）`}; }
+  return {k: 'mix', text: ACCS[it.idx].style === ACCS[cur.idx].style ? `和你現在的「${equipName('acc', cur)}」同流派，會換掉它` : `會換掉你現在的「${equipName('acc', cur)}」（${ACCS[cur.idx].style}）`};
+}
+// 兩格都滿時問要換掉哪一件；回傳欄位，或 null（不要）
+async function askAccSlot(it, head, price) {
+  const pay = price ? `付 ${price} ` : '';
+  const v = await modal(`<div class="cmp"><h3>${head || '要換掉哪一件飾品？'}</h3>
+    <div class="cmp-row">${cmpCard('新的', 'acc', it)}</div>
+    <div class="cmp-row slots">${cmpCard('第一格', 'acc', G.acc)}${cmpCard('第二格', 'acc', G.acc2)}</div>
+    ${price ? `<p class="desc">換掉的飾品自動換成金幣。持有 ${G.gold} 金幣</p>` : ''}</div>`,
+    [[`${pay}換掉「${equipName('acc', G.acc)}」`, 'acc'], [`${pay}換掉「${equipName('acc', G.acc2)}」`, 'acc2'], ['不要', 'no']], 'wide');
+  return v === 'acc' || v === 'acc2' ? v : null;
 }
 // 掉落比較：裝備，或熔煉（吃掉新裝備讓目前的數值 +5%，到上限後改回換成金幣）
 async function takeDrop(d, head = '') {
@@ -958,35 +984,61 @@ async function takeDrop(d, head = '') {
   if (d.type === 'boss') { await takeBossDrop(d, head); return; }
   { const rr = ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(d.type, d.item));
     if (rr >= 5 || (d.item && d.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
-  const cur = curEquip(d.type);
+  if (d.type === 'acc' && !accTarget(d.item)) { await takeAccChoose(d, head); return; }
+  const slot = d.type === 'acc' ? accTarget(d.item) : null;
+  const cur = curEquip(d.type, d.item);
   const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null);
-  const sv = sellValue(d.type, d.item), vd = verdictOf(d.type, d.item), smeltOk = canSmelt(d.type);
+  const sv = sellValue(d.type, d.item), vd = verdictOf(d.type, d.item), smeltOk = canSmelt(d.type, slot);
   const alt = smeltOk ? ['熔煉', 'smelt'] : [`換成金幣 ${sv}`, 'sell'];
   const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>
     <p class="verdict v-${vd.k}">${vd.text}</p>
     <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div>
     ${smeltOk ? '<p class="desc small">熔煉：新裝備變成材料，讓目前這件更強。</p>' : ''}</div>`,
     [['裝備', 'equip', vd.k === 'down' ? '' : 'primary'], [alt[0], alt[1], vd.k === 'down' ? 'primary' : '']], 'wide');
-  if (v === 'equip') equipNew(d.type, d.item);
-  else if (v === 'smelt') { withMaxHpChange(() => smelt(d.type)); toast(`熔煉完成，${equipName(d.type, cur)}變強了`); }
+  if (v === 'equip') equipNew(d.type, d.item, slot);
+  else if (v === 'smelt') { withMaxHpChange(() => smelt(d.type, slot)); toast(`熔煉完成，${equipName(d.type, cur)}變強了`); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
   refreshHud();
 }
-function equipNew(type, item) {
-  const cur = curEquip(type);
+// 兩個飾品欄都滿時的掉落：換掉其中一件，或熔煉進其中一件、換成金幣
+async function takeAccChoose(d, head) {
+  const sv = sellValue('acc', d.item);
+  const opts = [[`換掉「${equipName('acc', G.acc)}」`, 'acc'], [`換掉「${equipName('acc', G.acc2)}」`, 'acc2']];
+  const sm = ACC_SLOTS.filter(k => canSmelt('acc', k)).sort((a, b) => G[a].roll - G[b].roll)[0];
+  opts.push(sm ? [`熔煉進「${equipName('acc', G[sm])}」`, 'smelt'] : [`換成金幣 ${sv}`, 'sell']);
+  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了飾品</h3>
+    <p class="verdict v-mix">兩個飾品欄都滿了，選一件換掉</p>
+    <div class="cmp-row">${cmpCard('新的', 'acc', d.item)}</div>
+    <div class="cmp-row slots">${cmpCard('第一格', 'acc', G.acc)}${cmpCard('第二格', 'acc', G.acc2)}</div>
+    <p class="desc">${sm ? `熔煉：新飾品變成材料，讓數值較低的「${equipName('acc', G[sm])}」變強。` : `換成金幣：不拿新飾品，直接賣掉。`}</p></div>`, opts, 'wide');
+  if (v === 'acc' || v === 'acc2') equipNew('acc', d.item, v);
+  else if (v === 'smelt') { withMaxHpChange(() => smelt('acc', sm)); toast(`熔煉完成，${equipName('acc', G[sm])}變強了`); }
+  else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
+  refreshHud();
+}
+function equipNew(type, item, slot) {
+  const key = type === 'acc' ? slot || accTarget(item) || 'acc' : type;
+  const cur = G[key];
   if (cur) G.gold += sellValue(type, cur);
-  withMaxHpChange(() => { if (type === 'weapon') G.weapon = item; else if (type === 'armor') G.armor = item; else G.acc = item; });
+  withMaxHpChange(() => { G[key] = item; });
   toast(cur ? `換上${equipName(type, item)}，舊裝備換成 ${sellValue(type, cur)} 金幣` : `裝備了${equipName(type, item)}`);
 }
 // 頭目獎勵：本職武器，或兩件本職飾品挑一件
 async function takeBossDrop(d, head) {
   { const rr = Math.max(...d.options.map(o => ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(o.type, o.item))));
     if (rr >= 5 || d.options.some(o => o.item && o.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
+  const opened = !G.slot2 && G.floor >= 5;
+  if (opened) { G.slot2 = true; setTimeout(() => AU.sfx('unlock'), 700); }   // 打倒第 5 層頭目：開放第二個飾品欄
   const cards = d.options.map((o, k) => pickCard(k, o.type, o.item, verdictOf(o.type, o.item))).join('');
-  const v = await pickModal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>頭目的寶物</h3><p class="desc small">三件選一件帶走</p>
-    <div class="pick-list">${cards}</div></div>`, '拿走');
-  const o = d.options[v];
-  equipNew(o.type, o.item);
+  while (true) {
+    const v = await pickModal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}${opened ? '<p class="slot-open">第二個飾品欄開放了！之後可以同時帶兩件飾品，兩件一起生效。</p>' : ''}<h3>頭目的寶物</h3><p class="desc small">三件選一件帶走</p>
+      <div class="pick-list">${cards}</div></div>`, '拿走');
+    const o = d.options[v];
+    let slot = null;
+    if (o.type === 'acc' && !accTarget(o.item)) { slot = await askAccSlot(o.item); if (!slot) continue; }
+    equipNew(o.type, o.item, slot);
+    break;
+  }
   refreshHud();
 }
 
@@ -1009,7 +1061,7 @@ document.addEventListener('click', e => {
 // ---------- 暗商 ----------
 async function merchant() {
   scene.mon = 'misc:merchant'; AU.music('shop');
-  const F = floorF(G.floor), disc = hasAcc('金幣袋') ? 1 - 0.2 * accScale() : 1;
+  const F = floorF(G.floor), disc = hasAcc('金幣袋') ? 1 - 0.2 * accScale('金幣袋') : 1;
   const priceOf = id => Math.round(itemBasePrice(id) * F * disc);
   // 10 項商品：前兩項固定是小藥水、中藥水（不會賣完），其餘每次刷新重新擺貨
   const rollGoods = () => {
@@ -1019,7 +1071,7 @@ async function merchant() {
       const it = chance(0.5) ? {type: 'weapon', item: newWeapon(chance(0.5) ? G.cls : pick(CLASSES), t)} : {type: 'armor', item: {set: pick(ARMOR_SETS), tier: t, roll: rollRoll()}};
       goods.push({...it, price: Math.round(t * 12 * F * disc)});
     }
-    { const own = chance(0.5); const pool = ACCS.map((a, i) => i).filter(i => own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls);
+    { const own = chance(0.5); const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i));
       goods.push({type: 'acc', item: {idx: pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc)}); }
     for (let i = 0; i < 3; i++) { const id = rollItemId('normal').replace(/^(生命|力量|守護|迅捷|慧眼|幻影)之種$/, '中藥水').replace('女神之種', '大藥水'); goods.push({type: 'item', item: id, price: priceOf(id)}); }
     { const r = rnd(); const id = r < 0.05 ? '女神之種' : r < 0.3 ? SEED_NAMES[pick(['hp', 'atk', 'def', 'spd', 'crit', 'eva'])] : r < 0.7 ? rollSpecial('珍品') : pick(['小藥水', '中藥水']); goods.push({type: 'item', item: id, price: priceOf(id)}); }
@@ -1041,7 +1093,7 @@ async function merchant() {
       else {
         const a = g.type === 'acc' ? ACCS[g.item.idx] : null;
         const head = a ? `${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職）'}` : g.type === 'weapon' ? `第 ${g.item.tier} 階・${CHAR[g.item.cls].weapon_type}${g.item.cls === G.cls ? '・本職' : '・非本職'}` : `第 ${g.item.tier} 階・防具`;
-        sub = `<small>${head}</small>${a ? `<small class="affix">${a.affix}</small>` : ''}<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type))}`;
+        sub = `<small>${head}</small>${a ? `<small class="affix">${a.affix}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
       }
       const poor = G.gold < g.price;
       return `<button class="shop-item${poor ? ' poor' : ''}${g.fixed ? ' fixed' : ''}" data-i="${i}" ${g.sold ? 'disabled' : ''}>${g.type === 'item' ? spr(itemIcon(g.item), 2) : equipIcon(g.type, g.item, 2)}
@@ -1051,7 +1103,7 @@ async function merchant() {
     const sellList = `<div class="shop-scroll"><p class="desc">點一下賣掉 1 個。</p>
       <div class="inv-grid">${G.inv.length ? G.inv.map((it, i) => `<button class="slot" data-sellitem="${i}">${spr(itemIcon(it.id), 2)}<span>${it.id} ×${it.n}</span><b class="gold">+${itemSellValue(it.id)}</b></button>`).join('') : '<p class="desc">道具欄是空的</p>'}</div>
       <h4 class="shop-h">裝備</h4>
-      <div class="shop-sell">${G.armor ? `<button class="btn small" data-sell="armor">賣掉${equipName('armor', G.armor)} +${sellValue('armor', G.armor)}</button>` : ''}${G.acc ? `<button class="btn small" data-sell="acc">賣掉${equipName('acc', G.acc)} +${sellValue('acc', G.acc)}</button>` : ''}<p class="desc">武器不能賣（不能空手）。</p></div></div>`;
+      <div class="shop-sell">${G.armor ? `<button class="btn small" data-sell="armor">賣掉${equipName('armor', G.armor)} +${sellValue('armor', G.armor)}</button>` : ''}${ACC_SLOTS.map(k => G[k] ? `<button class="btn small" data-sell="${k}">賣掉${equipName('acc', G[k])} +${sellValue('acc', G[k])}</button>` : '').join('')}<p class="desc">武器不能賣（不能空手）。</p></div></div>`;
     const html = `<div class="shop"><h3>暗商</h3><p class="desc">「要買點什麼嗎？」　持有 <b class="gold">${G.gold}</b> 金幣</p>${tabs}${tab === 'buy' ? buyList : sellList}</div>`;
     // 視窗固定，只有商品清單捲動；重畫時保留捲動位置
     const pv = modal(html, [['離開', 'leave', 'primary']], 'wide shopwin', {cancel: 'leave', tapOut: false});
@@ -1069,8 +1121,9 @@ async function merchant() {
       const gain = itemSellValue(slot.id); G.gold += gain; AU.sfx('gold'); removeAt(+v.slice(9), 1); toast(`賣掉 ${slot.id}，+${gain} 金幣`); continue;
     }
     if (typeof v === 'string' && v.startsWith('sell:')) {
-      const t = v.slice(5), gain = sellValue(t, G[t]);
-      G.gold += gain; AU.sfx('gold'); toast(`賣掉${equipName(t, G[t])}，+${gain} 金幣`); withMaxHpChange(() => { G[t] = null; }); continue;
+      const t = v.slice(5), ty = t === 'acc2' ? 'acc' : t, gain = sellValue(ty, G[t]);
+      G.gold += gain; AU.sfx('gold'); toast(`賣掉${equipName(ty, G[t])}，+${gain} 金幣`);
+      withMaxHpChange(() => { G[t] = null; if (t === 'acc' && G.acc2) { G.acc = G.acc2; G.acc2 = null; } }); continue;
     }
     const g = goods[v];
     if (!g || g.sold) continue;
@@ -1081,14 +1134,18 @@ async function merchant() {
       G.gold -= g.price; AU.sfx('buy'); if (!g.fixed) g.sold = true; toast(`買下 ${g.item}`); continue;
     }
     // 裝備：先跟目前的比較，再決定要不要買
-    const cur = curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;
+    let slot = g.type === 'acc' ? accTarget(g.item) : null;
+    if (g.type === 'acc' && !slot) { if (G.gold < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; } slot = await askAccSlot(g.item, `飾品・${g.price} 金幣：要換掉哪一件？`, g.price); if (!slot) continue;
+      const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy');
+      withMaxHpChange(() => { G[slot] = g.item; }); toast(`換上${equipName('acc', g.item)}，舊飾品換成 ${back} 金幣`); continue; }
+    const cur = g.type === 'acc' ? G[slot] : curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;
     const pick2 = await modal(`<div class="cmp"><h3>${{weapon: '武器', armor: '防具', acc: '飾品'}[g.type]}・${g.price} 金幣</h3>
-      <div class="cmp-row">${cmpCard('目前', g.type, cur)}${cmpCard('商品', g.type, g.item, cur)}</div>
+      <div class="cmp-row">${cmpCard('目前', g.type, cur)}${cmpCard('商品', g.type, g.item, cur, slot)}</div>
       <p class="desc">${cur ? `買下後，舊裝備自動換成 ${back} 金幣。` : ''}持有 ${G.gold} 金幣${enough ? '' : '，不夠買（可以到「出售」賣掉用不到的道具）'}</p></div>`,
       enough ? [[`買下並裝備（${g.price}）`, 'buy', 'primary'], ['返回', 'back']] : [['返回', 'back', 'primary']], 'wide', {cancel: 'back'});
     if (pick2 !== 'buy') continue;
     G.gold += back - g.price; g.sold = true; AU.sfx('buy');
-    withMaxHpChange(() => { if (g.type === 'weapon') G.weapon = g.item; else if (g.type === 'armor') G.armor = g.item; else G.acc = g.item; });
+    withMaxHpChange(() => { G[g.type === 'acc' ? slot : g.type] = g.item; });
     toast(`換上${equipName(g.type, g.item)}`);
   }
   scene.mon = null; exploreMusic();
@@ -1107,14 +1164,14 @@ async function openEquip() {
   if (busy && !B) return;
   const s = baseStats(), c = CHAR[G.cls];
   const row = (label, type, it) => it ? `<div class="eq-row">${equipIcon(type, it, 2)}<div><small>${label}</small><b style="color:${RARITY_COLOR[rarityOf(type, it)]}">${equipName(type, it)}</b>${offTag(type, it)}
-      <span>${type !== 'acc' ? `第 ${it.tier} 階・` : ''}數值 ${Math.round(it.roll * 100)}%・${statLine(equipStats(type, it))}</span>${type === 'acc' ? `<span class="affix">${ACCS[it.idx].affix}</span>` : ''}${type === 'weapon' ? mythicLine(it, 'span') : ''}</div></div>`
+      <span>${type !== 'acc' ? `第 ${it.tier} 階・` : ''}數值 ${Math.round(it.roll * 100)}%・${statLine(equipStats(type, it))}</span>${type === 'acc' ? `<span class="affix">${ACCS[it.idx].affix}</span>${accNeed(it.idx) ? `<span class="pick-need">${needText(accNeed(it.idx))}</span>` : ''}` : ''}${type === 'weapon' ? mythicLine(it, 'span') : ''}</div></div>`
     : `<div class="eq-row empty"><span class="spr-blank"></span><div><small>${label}</small><b>（無）</b></div></div>`;
   const n = unlockedSkills(G.floor);
   const buffs = G.buffs.map(b => `<li class="${b.val > 0 ? 'good' : 'bad'}">${STAT_NAMES[b.stat]} ${b.val > 0 ? '+' : ''}${b.val}%（${{steps: `剩 ${b.left} 步`, floor: '本層內', long: '長時間', next: '下一場戰鬥'}[b.dur]}）</li>`).join('');
   await modal(`<div class="equip">
     <div class="eq-hero">${spr('hero:' + G.cls, 1.6)}<div><h3>${esc(G.name)}</h3><p>${c.class_name}・${c.hero}</p><p class="gold">金幣 ${G.gold}</p></div></div>
     <dl class="stats">${['hp', 'atk', 'def', 'spd', 'crit', 'eva'].map(k => `<div><dt>${STAT_NAMES[k]}</dt><dd>${k === 'hp' ? `${Math.round(B && !B.over ? B.P.hp : G.hp)}/${B && !B.over ? B.P.maxHp : s.hp}` : fmtPct(s[k]) + (k === 'crit' || k === 'eva' ? '%' : '')}</dd></div>`).join('')}</dl>
-    ${row('武器', 'weapon', G.weapon)}${row('防具', 'armor', G.armor)}${row('飾品', 'acc', G.acc)}
+    ${row('武器', 'weapon', G.weapon)}${row('防具', 'armor', G.armor)}${row(G.slot2 ? '飾品・第一格' : '飾品', 'acc', G.acc)}${G.slot2 ? row('飾品・第二格', 'acc', G.acc2) : ''}
     <p class="passive"><b>被動・${c.passive.name}</b>${c.passive.effect}</p>
     <ul class="skills">${SKILLS[G.cls].map((k, i) => `<li class="${i < n ? '' : 'locked'}"><b>${k.name}</b><span>${i < n ? `CD ${k.cd}・${k.text}` : unlockText(i)}</span></li>`).join('')}</ul>
     ${buffs || G.poison || G.phoenix ? `<ul class="buffs">${buffs}${G.poison ? '<li class="bad">中毒中</li>' : ''}${G.phoenix ? '<li class="good">持有不死鳥之羽</li>' : ''}</ul>` : ''}
@@ -1254,7 +1311,7 @@ function helpBody(tab) {
     dl(Object.keys(BODY).map(b => [b, bodyTip(b).replace(/^[^：]+：/, '')]));
   if (tab === 'acc') return CLASSES.map(c => `<h4 class="help-h">${CHAR[c].class_name}</h4>` +
     dl(ACCS.filter(a => a.class_id === c).map(a => [`${a.style}<small>${a.name}</small>`, a.affix]))).join('') +
-    '<p class="hint">飾品任何職業都能裝備；非本職時，跟技能有關的效果無效，其餘效果較弱。</p>';
+    '<p class="hint">飾品任何職業都能裝備；非本職時，跟技能有關的效果無效，其餘效果較弱。打倒第 5 層頭目後開放第二個飾品欄，兩件一起生效；會改掉防禦的飾品一次只能帶一件。</p>';
   if (tab === 'item') {
     const SP = {stun: '打斷敵人的蓄力或強力攻擊，讓牠跳過下一次行動（頭目只會被打斷）。', escape: '逃離戰鬥，沒有掉落；頭目戰不能用。',
       fire: '造成無視防禦的火焰傷害，並讓敵人灼燒。', ice: '凍結敵人；精英可能抵抗、頭目免疫，這時改為減速。', cure: '解除所有負面狀態並回復少量生命。',
@@ -1310,6 +1367,7 @@ function loadGame(i) {
   const s = readSlot(i); if (!s || !s.G) return false;
   newGame(s.G.name, s.G.cls);
   Object.assign(G, s.G);        // 以新局的預設值補齊舊存檔缺少的欄位
+  if (s.G.slot2 === undefined && G.floor > 5) G.slot2 = true;   // 舊存檔：已過第 5 層頭目就開放第二個飾品欄
   normalizeInv();
   B = null; busy = false; scene.mon = null; scene.ev = null; scene.monDead = 0;
   playerName = G.name;
@@ -1444,7 +1502,8 @@ const UI = {
       ie.textContent = (mythic('ranger') ? '先見：' : '下一步：') + ii.text;
       if (ii.warn && B._warned !== E.intent) { B._warned = E.intent; AU.sfx('warn'); }
       ie.classList.toggle('warn', ii.warn); ie.classList.toggle('lethal', ii.lvl === 'lethal'); ie.classList.toggle('danger', ii.lvl === 'danger');
-      if (E.intent && (E.intent.k === 'charge')) hintOnce('charge', '敵人在蓄力：下一下會很痛，可以防禦或打斷');
+      if (E.intent && (E.intent.k === 'charge')) hintOnce('charge', '敵人在蓄力：下一下會很痛，可以防禦或打斷', true);
+      if (E.intent && E.intent.k === 'heavy') hintOnce('perfect', '敵人下一下是蓄力重擊：現在防禦，就是減傷更多的「完美防禦」', true);
     }
     const potion = G.inv.some(x => ITEMS[x.id] && ITEMS[x.id].category === '回復');
     $('#bt-item').classList.toggle('glow', !!(ii && ii.lvl && potion));
@@ -1564,7 +1623,7 @@ const UI = {
   chooseStat,
 };
 
-function act(a) { if (actResolve) actResolve(a); }
+function act(a) { if (hintOnce.stay) { hintOnce.stay = false; const h = $('#hint-line'); if (h) h.hidden = true; } if (actResolve) actResolve(a); }
 
 // ============ 輸入 ============
 function swipe(el, cb) {

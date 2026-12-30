@@ -43,7 +43,7 @@ function newGame(name, cls, daily) {
     runSeed, daily: daily || null, saveTag: runSeed.toString(36) + Date.now().toString(36),
     name, cls, floor: 1, step: 0, gold: 0,
     weapon: {cls, tier: 1, roll: 1},
-    armor: {set: 'hp', tier: 1, roll: 1}, acc: null,   // 開局：第 1 階武器＋粗布戰袍
+    armor: {set: 'hp', tier: 1, roll: 1}, acc: null, acc2: null, slot2: false,   // 開局：第 1 階武器＋粗布戰袍；第二個飾品欄在第 5 層頭目後開放
     inv: [{id: '小藥水', n: 2}],
     seeds: {hp: 0, atk: 0, def: 0, spd: 0, crit: 0, eva: 0},
     buffs: [],            // {stat, val, dur:'steps'|'floor'|'long'|'next', left}
@@ -98,10 +98,45 @@ function accStats(a) {
   s[m] = m === 'crit' || m === 'eva' ? Math.round(s[m] * a.roll * 2) / 2 : Math.round(s[m] * a.roll);
   return s;
 }
-function accName() { return G.acc ? ACCS[G.acc.idx].name : null; }
-function accOwn() { return G.acc && ACCS[G.acc.idx].class_id === G.cls; }
-function hasAcc(name) { return accName() === name; }
-function accScale() { return accOwn() ? 1 : 0.75; }   // 非本職飾品：詞條 ×0.75（針對技能的部分本來就不會觸發）
+// 飾品欄：G.acc（第一格）與 G.acc2（第 5 層頭目後開放）；兩件的詞條都生效
+const ACC_SLOTS = ['acc', 'acc2'];
+function accList() { return ACC_SLOTS.map(k => G[k]).filter(Boolean); }
+function accOf(name) { return accList().find(a => ACCS[a.idx].name === name) || null; }
+function hasAcc(name) { return !!accOf(name); }
+function accOwn(name) { const a = accOf(name); return !!a && ACCS[a.idx].class_id === G.cls; }
+function accScale(name) { return accOwn(name) ? 1 : 0.75; }   // 非本職飾品：詞條 ×0.75（針對技能的部分本來就不會觸發）
+// 會把防禦換成別的動作的飾品：一次只能帶一件
+// 會改掉防禦的飾品，條件和 battle.js 的 guardKind 一致：鷹眼單片鏡、氣功念珠只有本職才會改
+const ACC_GUARD = ['城塞之心', '月影耳墜', '居合之鍔', '魔力護盾', '狂戰士之血'], ACC_GUARD_OWN = ['氣功念珠', '鷹眼單片鏡'];
+const isGuardAcc = it => !!it && (ACC_GUARD.includes(ACCS[it.idx].name) || ACC_GUARD_OWN.includes(ACCS[it.idx].name) && ACCS[it.idx].class_id === G.cls);
+// 這兩件要靠「防禦中」才會發揮；魔力護盾、本職氣功念珠的防禦不會進入防禦中
+const ACC_NEED_GUARD = ['鐵壁戒指', '守誓者之盾'];
+const noGuardState = it => !!it && (ACCS[it.idx].name === '魔力護盾' || ACCS[it.idx].name === '氣功念珠' && ACCS[it.idx].class_id === G.cls);
+// 新飾品和另一格的飾品是否互相抵消；回傳 [不會發揮的那件, 造成的那件] 或 null
+function accClash(it, other) {
+  if (!it || !other) return null;
+  if (ACC_NEED_GUARD.includes(ACCS[it.idx].name) && noGuardState(other)) return [it, other];
+  if (noGuardState(it) && ACC_NEED_GUARD.includes(ACCS[other.idx].name)) return [other, it];
+  return null;
+}
+// 新飾品會放進哪一格：空格、或唯一能換的那格；兩格都滿又沒有限制時回傳 null，由玩家選
+function accTarget(it) {
+  const same = ACC_SLOTS.find(k => G[k] && G[k].idx === it.idx); if (same) return same;
+  if (isGuardAcc(it)) { const k = ACC_SLOTS.find(k => G[k] && isGuardAcc(G[k]) && (k === 'acc' || G.slot2)); if (k) return k; }
+  if (!G.acc) return 'acc';
+  if (!G.slot2) return 'acc';
+  if (!G.acc2) return 'acc2';
+  return null;
+}
+// 主要效果要靠之後才學會的技能：飾品 idx → 需要的技能（第幾個，或需要幾個技能）
+const ACC_NEED = {15: null, 16: 1, 17: 'two', 18: 'two', 23: 1, 29: 1, 32: 2, 37: 2, 42: 2};
+function accNeed(idx) {
+  const n = ACC_NEED[idx]; if (n == null) return null;
+  const a = ACCS[idx]; if (a.class_id !== G.cls) return null;
+  const k = n === 'two' ? 1 : n;
+  if (unlockedSkills(G.floor) > k) return null;
+  return {floor: SKILL_UNLOCK[k] + 1, skill: n === 'two' ? null : SKILLS[G.cls][k].name};
+}
 
 function buffSum(stat) { return G.buffs.filter(b => b.stat === stat).reduce((s, b) => s + b.val, 0); }
 
@@ -112,10 +147,10 @@ function baseStats() {
   const add = o => { for (const k in o) s[k] = (s[k] || 0) + o[k]; };
   add(weaponStats(G.weapon));
   if (G.armor) add(armorStats(G.armor));
-  if (G.acc) add(accStats(G.acc));
+  for (const a of accList()) add(accStats(a));
   s.hp += G.seeds.hp * 10; s.atk += G.seeds.atk * 2; s.def += G.seeds.def * 2;
   s.spd += G.seeds.spd; s.crit += G.seeds.crit; s.eva += G.seeds.eva;
-  if (hasAcc('城塞之心')) s.atk += Math.round(s.def * 0.2 * accScale());
+  if (hasAcc('城塞之心')) s.atk += Math.round(s.def * 0.2 * accScale('城塞之心'));
   for (const k of ['hp', 'atk', 'def', 'spd']) s[k] = Math.max(1, Math.round(s[k] * (1 + buffSum(k) / 100)));
   s.crit = Math.max(0, s.crit + buffSum('crit'));
   s.eva = clamp(s.eva + buffSum('eva'), 0, 50);
@@ -259,7 +294,7 @@ function rollRoll() {
 function makeDrop(kind, loot) {
   if (!loot) loot = rollLoot(kind);
   if (loot === 'boss') {   // 頭目：本職武器（階級 +1），或兩件本職飾品挑一件
-    const pool = ownAccPool().filter(i => !G.acc || G.acc.idx !== i);
+    const pool = ownAccPool().filter(i => !accList().some(a => a.idx === i));
     const a = pick(pool), b = pick(pool.filter(i => i !== a));
     return {type: 'boss', options: [{type: 'weapon', item: newWeapon(G.cls, dropTier('boss'))},
       {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}]};
@@ -273,15 +308,15 @@ function makeDrop(kind, loot) {
   if (loot === 'armor') return {type: 'armor', item: {set: pick(ARMOR_SETS), tier: dropTier(kind), roll: rollRoll()}};
   if (loot === 'acc') {
     const own = elite || chance(0.5);
-    const pool = ACCS.map((a, i) => i).filter(i => own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls);
+    const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i));
     return {type: 'acc', item: {idx: pick(pool), roll: rollRoll()}};
   }
   return {type: 'item', item: rollItemId(elite ? 'elite' : 'normal')};
 }
 // 熔煉：吃掉新裝備，讓目前同欄位的裝備數值 +5%，最多到 130%
 const SMELT_MAX = 1.3;
-function canSmelt(type) { const c = G[type === 'acc' ? 'acc' : type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
-function smelt(type) { const c = G[type === 'acc' ? 'acc' : type]; c.roll = Math.min(SMELT_MAX, Math.round((c.roll + 0.05) * 100) / 100); }
+function canSmelt(type, slot) { const c = G[slot || type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
+function smelt(type, slot) { const c = G[slot || type]; c.roll = Math.min(SMELT_MAX, Math.round((c.roll + 0.05) * 100) / 100); }
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%
 function itemBasePrice(id) {
   const it = ITEMS[id];
@@ -336,7 +371,7 @@ function tickStepBuffs() {
 // 回傳 {text:[], battle:null|kind}
 function applyFx(fx, isBad) {
   const out = {text: [], battle: null};
-  const half = isBad && hasAcc('黑貓鈴鐺') ? 1 - 0.5 * accScale() : 1;   // 黑貓流：壞事件效果減半
+  const half = isBad && hasAcc('黑貓鈴鐺') ? 1 - 0.5 * accScale('黑貓鈴鐺') : 1;   // 黑貓流：壞事件效果減半
   const F = floorF(G.floor);
   for (const e of fx) {
     const [k, a, b, c, d] = e;
