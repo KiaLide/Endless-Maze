@@ -23,6 +23,7 @@ function monsterStats(m, f, kind) {
     def: Math.round(C.def * d * mult), spd: Math.round(C.spd * s * sm * (fx.spdMul || 1)), crit: 5, eva: 3 + e + (fx.evaBonus || 0),
   };
   if (kind === 'strong') { st.hp = Math.round(st.hp * 1.3); st.atk = Math.round(st.atk * 1.3); }
+  if (m.rank === '基本' && f <= EARLY_FLOORS) st.hp = Math.round(st.hp * EARLY_HP);   // 前兩層教學段：一場約 3～4 次行動
   return st;
 }
 
@@ -124,9 +125,9 @@ function spdOf(u) {
   let s = u.spd * (1 + stSum(u, 'spdMod'));
   if (stHas(u, 'slow')) s *= 0.5;
   if (stHas(u, 'haste')) s *= 1.5;
-  if (u.isP && hasAcc('疾風腰帶') && B && B.E) s = Math.max(s, spdOf(B.E) * (1 + 0.1 * accScale()));   // 至少比敵人快 10%
+  if (u.isP && hasAcc('疾風腰帶') && B && B.E) s = Math.max(s, spdOf(B.E) * (1 + 0.1 * accScale('疾風腰帶')));   // 至少比敵人快 10%
   if (!u.isP) {
-    if (stHas(u, 'poison') && hasAcc('毒藤箭袋')) s *= 1 - 0.3 * accScale();
+    if (stHas(u, 'poison') && hasAcc('毒藤箭袋')) s *= 1 - 0.3 * accScale('毒藤箭袋');
     if (u.fx.spdUpLow && hpFrac(u) < u.fx.spdUpLow[0]) s *= 1 + u.fx.spdUpLow[1];
     if (u.fx.spdUpByHp) s *= 2 - hpFrac(u);
     if (u.phase >= 2) s *= 1.3;
@@ -153,7 +154,9 @@ async function startBattle(kind, loot) {
     atk: ms.atk, def: ms.def, spd: ms.spd, crit: ms.crit, eva: ms.eva, hit: 100, gauge: 0, st: [], turns: 0,
     stack: 0, revived: false, summonAtDone: false, potionDone: false, batDone: false, batTurns: 0, iceHits: 0,
     stolen: 0, phase: 1, cursed: false, body: MON_BODY[m.name] || '肉體', venom: 0, pain: [], future: []};
-  E.breakMax = E.breakV = BREAK_MAX[m.rank] || 2;
+  E.breakMax = E.breakV = m.rank === '基本' && G.floor <= EARLY_FLOORS ? EARLY_BREAK : BREAK_MAX[m.rank] || 2;
+  // 每局第一場戰鬥：敵人第一次行動必定蓄力，教玩家用防禦擋下（完美防禦）
+  if (!G.taughtGuard && !G.kills && m.rank === '基本' && !E.fx.randomAct) { G.taughtGuard = true; E.teach = true; }
   if (E.fx.mirror) {
     for (const k of ['atk', 'def', 'spd']) E[k] = Math.max(E[k], Math.round(P[k] * E.fx.mirror));
     E.maxHp = E.hp = Math.max(E.hp, Math.round(P.maxHp * E.fx.mirror * 3));
@@ -220,7 +223,7 @@ async function turnStart(u) {
     }
     const hot = stGet(u, 'hot'); if (hot) healUnit(u, u.maxHp * hot.v);
     const mercy = stGet(u, 'mercy'); if (mercy) { UI.log('慈悲之淚化為回復'); healUnit(u, mercy.v); }
-    if (hasAcc('龍紋腰帶')) u.dragonStack = Math.min(0.5, u.dragonStack + 0.1 * accScale());
+    if (hasAcc('龍紋腰帶')) u.dragonStack = Math.min(0.5, u.dragonStack + 0.1 * accScale('龍紋腰帶'));
     stDel(u, 'guard'); stDel(u, 'mikiriStance');
     for (let i = 0; i < 3; i++) if (u.cds[i] > 0) u.cds[i]--;
   } else {
@@ -263,7 +266,7 @@ function healUnit(u, amt) {
   if (u.isP && healed > 0 && hasAcc('聖印護符') && B && !B.over) u.holy = Math.min(3, (u.holy || 0) + 1);   // 每次回復累積聖印
   // 溢愈流：溢出的回復轉成神聖傷害
   if (u.isP && over > 0 && hasAcc('慈光念珠') && !B.over) {
-    const d = Math.round(over * accScale());
+    const d = Math.round(over * accScale('慈光念珠'));
     if (d > 0) { B.E.hp = Math.max(0, B.E.hp - d); UI.float(B.E, d, 'holy'); checkDeath(B.E); }
   }
   return healed;
@@ -283,12 +286,12 @@ function painStore(d) { if (d > 0 && mythic('witch') && B.E.hp > 0) B.E.pain.pus
 function applyTakenMods(P, d, commit = true, noShield = false) {
   if (G.cls === 'knight') d *= 0.85;
   if (stHas(P, 'guard')) {   // 防禦姿態；城塞之心改為架盾 −75%，擋下的量累積成下一擊的追加傷害
-    const f = hasAcc('城塞之心') ? 0.5 - 0.25 * accScale() : 0.5;
+    const f = hasAcc('城塞之心') ? 0.5 - 0.25 * accScale('城塞之心') : 0.5;
     if (hasAcc('城塞之心') && commit) P.bulwark += d * (1 - f);
     d *= f;
   }
   if (stHas(P, 'potRage')) d *= 1.3;  // 狂暴藥
-  if (stHas(P, 'unyield')) d *= 1 - 0.5 * accScale();   // 不屈：受到的傷害減半
+  if (stHas(P, 'unyield')) d *= 1 - 0.5 * accScale('不屈紋章');   // 不屈：受到的傷害減半
   // 護盾吸收
   const sh = stGet(P, 'shield');
   if (sh && commit && !noShield) { const a = Math.min(sh.v, d); sh.v -= a; d -= a; if (sh.v <= 0) stDel(P, 'shield'); }
@@ -299,7 +302,9 @@ function applyTakenMods(P, d, commit = true, noShield = false) {
 function attackRoll(att, def, mult, o = {}) {
   // 命中
   let miss = false;
-  if (!o.sure) {
+  // 「必定爆擊」也必定命中，不會落空
+  const sureCrit = att.isP && (o.forceCrit || stHas(att, 'nextCrit'));
+  if (!o.sure && !sureCrit) {
     let eva = evaOf(def);
     if (!att.isP && att.fx.halfEva) eva /= 2;
     if (att.isP && G.cls === 'ranger') eva = 0;   // 箭無虛發
@@ -315,7 +320,7 @@ function attackRoll(att, def, mult, o = {}) {
   if (!def.isP && def.fx.critImmune) crit = false;
   let critMul = 1.5;
   if (att.isP) {
-    if (o.critMul2) critMul = 1.5 + 0.5 * accScale();
+    if (o.critMul2) critMul = 2;
   }
   const d = defOf(def) * (o.defMul || 1);
   let dmg = (o.flat != null ? o.flat : atkOf(att) * mult) * (1 - d / (d + 50)) * (0.9 + rnd() * 0.2);
@@ -329,16 +334,16 @@ function playerDmgMul(o = {}) {
   const {P, E} = B; let m = 1;
   if (G.cls === 'berserker' && hpFrac(P) < 0.7) {
     const steps = Math.floor((0.7 - hpFrac(P)) / 0.05 + 1e-9);
-    const per = hasAcc('狂戰士之血') ? 0.03 + 0.03 * accScale() : 0.03;
-    const cap = hasAcc('狂戰士之血') ? 0.4 + 0.4 * accScale() : 0.4;
+    const per = hasAcc('狂戰士之血') ? 0.03 + 0.03 * accScale('狂戰士之血') : 0.03;
+    const cap = hasAcc('狂戰士之血') ? 0.4 + 0.4 * accScale('狂戰士之血') : 0.4;
     m *= 1 + Math.min(cap, steps * per);
   }
-  if (hasAcc('審判天秤') && P.hp >= P.maxHp) m *= 1 + 0.2 * accScale();
-  if (hasAcc('毒蛛胸針')) m *= 1 + 0.2 * accScale() * ((stHas(E, 'poison') ? 1 : 0) + (stHas(E, 'burn') ? 1 : 0));
+  if (hasAcc('審判天秤') && P.hp >= P.maxHp) m *= 1 + 0.2 * accScale('審判天秤');
+  if (hasAcc('毒蛛胸針')) m *= 1 + 0.2 * accScale('毒蛛胸針') * ((stHas(E, 'poison') ? 1 : 0) + (stHas(E, 'burn') ? 1 : 0));
   if (G.cls === 'knight' && P.vg && !o.noVg) m *= 1 + 0.2 * P.vg;   // 重甲守護：反擊架勢
-  if (o.skill) { m *= SKILL_POWER * (P.skillMul || 1); if (ownAcc('魔力護盾') && stHas(P, 'shield')) m *= 1 + 0.2 * accScale(); }
+  if (o.skill) { m *= SKILL_POWER * (P.skillMul || 1); if (ownAcc('魔力護盾') && stHas(P, 'shield')) m *= 1 + 0.2 * accScale('魔力護盾'); }
   if (hasAcc('龍紋腰帶')) m *= 1 + P.dragonStack;
-  if (!P.firstAttackDone && hasAcc('獵人斗篷扣')) m *= 1 + 0.5 * accScale();
+  if (!P.firstAttackDone && hasAcc('獵人斗篷扣')) m *= 1 + 0.5 * accScale('獵人斗篷扣');
   m *= P.nextBoost;
   m *= 1 + comboPer() * Math.min(P.combo, comboCap());   // 連擊
   if (o.skill && G.weapon.cls !== G.cls) m *= 0.75;    // 非本職武器：技能 ×0.75
@@ -346,7 +351,7 @@ function playerDmgMul(o = {}) {
 }
 
 // ---------- 體質、傷害類型、破防 ----------
-function ownAcc(n) { return hasAcc(n) && accOwn(); }
+function ownAcc(n) { return accOwn(n); }
 function nativeType() { return CLASS_DMG[G.cls] || 'slash'; }
 function hitType() { return B.enchant && B.enchant !== 'dot' ? B.enchant : nativeType(); }
 // 對目前敵人的傷害類型倍率；附魔改變類型時，效果只有本職的 75%（1.4 → 1.3、0.7 → 0.78）
@@ -380,12 +385,12 @@ async function pHit(mult, o = {}) {
   if (!P.firstAttackDone && hasAcc('居合之鍔')) o.forceCrit = true;
   // 影刃耳環：敵人行動條低於一半（剛出完手）時必定爆擊
   if (shadowReady()) o.forceCrit = true;
-  if (hasAcc('破軍護符') && E.charging) { o.forceCrit = true; dm *= 1 + 0.5 * accScale(); }
-  if (P.iai) { P.iai = false; o.forceCrit = true; dm *= 1 + 0.5 * accScale(); UI.log('拔刀！'); }
-  if (P.shout) { P.shout = false; o.forceCrit = true; o.lifesteal = (o.lifesteal || 0) + 0.15 * accScale(); }
-  const holy = P.holy > 0; if (holy) { dm *= 1 + 0.25 * P.holy * accScale(); UI.log(`聖印 ×${P.holy}！`); P.holy = 0; }
+  if (hasAcc('破軍護符') && E.charging) { o.forceCrit = true; dm *= 1 + 0.5 * accScale('破軍護符'); }
+  if (P.iai) { P.iai = false; o.forceCrit = true; dm *= 1 + 0.5 * accScale('居合之鍔'); UI.log('拔刀！'); }
+  if (P.shout) { P.shout = false; o.forceCrit = true; o.lifesteal = (o.lifesteal || 0) + 0.15 * accScale('狂戰士之血'); }
+  const holy = P.holy > 0; if (holy) { dm *= 1 + 0.25 * P.holy * accScale('聖印護符'); UI.log(`聖印 ×${P.holy}！`); P.holy = 0; }
   const shatter = hasAcc('永凍水晶') && stHas(E, 'freeze');
-  if (shatter) { dm *= 1 + 1 * accScale(); stDel(E, 'freeze'); UI.log('碎冰！'); }
+  if (shatter) { dm *= 1 + 1 * accScale('永凍水晶'); stDel(E, 'freeze'); UI.log('碎冰！'); }
   if (G.cls === 'wizard') o.defMul = (o.defMul || 1) * 0.85;   // 魔力轟擊
   const r = attackRoll(P, E, mult, {...o, dmgMul: dm});
   const volt = !r.miss && hasAcc('雷鳴指環') && P.volt >= 3 && !o.noProc;
@@ -413,7 +418,7 @@ async function pHit(mult, o = {}) {
     let red = 0;
     if ((tm > 1 || cleave) && !P.breakDone) { P.breakDone = true; red += cleave && tm > 1 ? 2 : 1; if (tm > 1) UI.weakHit && UI.weakHit(); }
     if (o.skill && !P.skillBreakDone) { P.skillBreakDone = true; red += 1; }   // 任何技能命中也削減 1 點（打中弱點合計 2 點）
-    if (P.vetBreak) { P.vetBreak = false; red += accOwn() ? 2 : 1; UI.log('老兵的反擊撼動了敵人的架勢！'); }   // 老兵勳章：不必打弱點
+    if (P.vetBreak) { P.vetBreak = false; red += accOwn('老兵勳章') ? 2 : 1; UI.log('老兵的反擊撼動了敵人的架勢！'); }   // 老兵勳章：不必打弱點
     if (red) { E.breakV -= red; if (E.breakV <= 0) doBreak(E); else AU.sfx('crack', {left: E.breakV}); }
   }
   addCombo(1);   // 每打中一段就累積連擊
@@ -447,8 +452,8 @@ async function pHit(mult, o = {}) {
     if (over > 0 && ownAcc('血月墜飾')) P.pact = Math.min(10, P.pact + 1);   // 血契
   }
   // 血牙項鍊：用攻擊討回血債
-  if (hasAcc('血牙項鍊') && P.debt > 0) { const h = Math.min(d * 0.25 * accScale(), P.debt); P.debt -= h; healUnit(P, h); }
-  if (volt) { P.volt = 0; UI.log('雷鳴！'); E.gauge -= 30; await pHit(1.5 * accScale(), {sure: true, noProc: true}); if (B.over) return {...r, dmg: d}; }
+  if (hasAcc('血牙項鍊') && P.debt > 0) { const h = Math.min(d * 0.25 * accScale('血牙項鍊'), P.debt); P.debt -= h; healUnit(P, h); }
+  if (volt) { P.volt = 0; UI.log('雷鳴！'); E.gauge -= 30; await pHit(1.5 * accScale('雷鳴指環'), {sure: true, noProc: true}); if (B.over) return {...r, dmg: d}; }
   // 爆擊相關
   if (r.crit) {
     if (ownAcc('劍心之石')) { const c = P.cds.map((v, i) => i).filter(i => P.cds[i] > 0); if (c.length) P.cds[pick(c)]--; }
@@ -505,7 +510,7 @@ async function doGuard() {
   switch (kind) {
     case 'mikiri': stAdd(P, 'guard', 1, 999); stAdd(P, 'mikiriStance', 1, 999); break;
     case 'aim': stAdd(P, 'guard', 1, 999); stAdd(P, 'aim', 1, 999); break;
-    case 'mshield': stAdd(P, 'shield', Math.round(atkOf(P) * 2 * accScale()), 999); break;
+    case 'mshield': stAdd(P, 'shield', Math.round(atkOf(P) * 2 * accScale('魔力護盾')), 999); break;
     case 'shout': P.shout = true; break;
     case 'qi': healUnit(P, P.maxHp * 0.08); P.qi = Math.min(3, P.qi + 1); break;
     case 'iai': stAdd(P, 'guard', 1, 999); P.iai = true; break;
@@ -540,7 +545,7 @@ async function playerTurn() {
   else if (act.type === 'guard') await doGuard();
   if (act.type !== 'attack') P.chain = 0;
   // 騎兵號角：速度比敵人快時，第一次行動附帶衝鋒，敵人行動條 −50
-  if (P.turns === 1 && hasAcc('騎兵號角') && act.type !== 'guard' && spdOf(P) > spdOf(B.E) && !B.over) { B.E.gauge -= 50 * accScale(); UI.log('衝鋒！敵人的行動被延後了'); }
+  if (P.turns === 1 && hasAcc('騎兵號角') && act.type !== 'guard' && spdOf(P) > spdOf(B.E) && !B.over) { B.E.gauge -= 50 * accScale('騎兵號角'); UI.log('衝鋒！敵人的行動被延後了'); }
   // 創世：上一回合的技能以 1/3 威力回響
   if (echo != null && !B.over) { P.landed = false; P.breakDone = false; P.skillBreakDone = false; await useSkill(echo, true); }
   // 召喚物追擊
@@ -562,24 +567,24 @@ function afterPlayerTurnGauge(P) {
 async function normalAttack() {
   const {P} = B;
   let mult = 1;
-  if (P.noDmgTurns >= 4 && hasAcc('舞者腳鍊')) { P.nextBoost *= 1 + 1 * accScale(); P.noDmgTurns = 0; UI.log('舞姬之步！傷害加倍'); }
+  if (P.noDmgTurns >= 4 && hasAcc('舞者腳鍊')) { P.nextBoost *= 1 + 1 * accScale('舞者腳鍊'); P.noDmgTurns = 0; UI.log('舞姬之步！傷害加倍'); }
   const hits = hasAcc('百裂綁手') ? 2 : 1;
-  const hm = hasAcc('百裂綁手') ? 0.6 * accScale() + (1 - accScale()) * 1 : 1;
+  const hm = hasAcc('百裂綁手') ? 0.6 * accScale('百裂綁手') + (1 - accScale('百裂綁手')) * 1 : 1;
   for (let i = 0; i < hits && !B.over; i++) {
     const r = await pHit(mult * hm, {normal: true});
     if (!r.miss) {
       if (hasAcc('蛇牙項鍊')) {   // 疊毒：每次 1 層，最多 5 層
         const E = B.E; if (!stHas(E, 'poison')) E.venom = 0; E.venom = Math.min(5, E.venom + 1);
-        stDel(E, 'poison'); stAdd(E, 'poison', atkOf(P) * 0.15 * E.venom * accScale(), 3); UI.float(E, `毒 ×${E.venom}`, 'status');
+        stDel(E, 'poison'); stAdd(E, 'poison', atkOf(P) * 0.15 * E.venom * accScale('蛇牙項鍊'), 3); UI.float(E, `毒 ×${E.venom}`, 'status');
       }
       if (hasAcc('巨人腕環') && i === 0) interruptCharge(B.E, '重擊');
       if (hasAcc('咒術人偶') && stHas(B.E, 'cursed')) {   // 普通攻擊延長詛咒（最多 5 回合）
         B.E.st.forEach(x => { if (x.k === 'cursed' || x.curse) x.turns = Math.min(5, x.turns + 1); });
       }
-      if (hasAcc('金幣袋') && !B.stole && chance(0.2 * accScale())) {
+      if (hasAcc('金幣袋') && !B.stole && chance(0.2 * accScale('金幣袋'))) {
         B.stole = true; const sid = rollSpecial('常見'); const rr = addItem(sid); UI.log(rr.ok ? `偷到了 ${sid}！` : '偷到東西，但道具欄滿了');
       }
-      if (hasAcc('熔岩寶珠') && chance(0.2 * accScale())) addDot(B.E, 'burn', atkOf(P) * 0.3 * dotMul(), 3);
+      if (hasAcc('熔岩寶珠') && chance(0.2 * accScale('熔岩寶珠'))) addDot(B.E, 'burn', atkOf(P) * 0.3 * dotMul(), 3);
     }
     if (hits > 1) await sleep(180);
   }
@@ -588,9 +593,9 @@ async function normalAttack() {
   if (hasAcc('雙刃徽章')) {
     P.chain++;
     const extra = P.chain >= 3 ? 2 : P.chain >= 2 ? 1 : 0;
-    for (let k = 0; k < extra && !B.over; k++) { UI.log('連斬！'); await pHit(0.6 * accScale(), {}); await sleep(120); }
+    for (let k = 0; k < extra && !B.over; k++) { UI.log('連斬！'); await pHit(0.6 * accScale('雙刃徽章'), {}); await sleep(120); }
   }
-  if (hasAcc('百裂綁手') && ++P.normals % 3 === 0 && accOwn()) P.cds[0] = Math.max(0, P.cds[0] - 2);
+  if (hasAcc('百裂綁手') && ++P.normals % 3 === 0 && accOwn('百裂綁手')) P.cds[0] = Math.max(0, P.cds[0] - 2);
   if (!B.over && G.cls === 'monk' && chance(0.25)) { UI.log('連打！'); await pHit(0.5, {}); }
 }
 function dotMul() { return 1; }
@@ -611,8 +616,8 @@ async function useSkill(i, echo = false) {
   P.cds[i] = skillCd(i);
   P.chain = 0;
   P.skillMul = 1;
-  if (ownAcc('審判之槍穗') && P.judge) { P.skillMul *= 1 + 0.2 * P.judge * accScale(); UI.log(`審判 ×${P.judge}！`); P.judge = 0; }
-  if (ownAcc('血月墜飾') && P.pact) { P.skillMul *= 1 + 0.05 * P.pact * accScale(); P.pact = 0; }
+  if (ownAcc('審判之槍穗') && P.judge) { P.skillMul *= 1 + 0.2 * P.judge * accScale('審判之槍穗'); UI.log(`審判 ×${P.judge}！`); P.judge = 0; }
+  if (ownAcc('血月墜飾') && P.pact) { P.skillMul *= 1 + 0.05 * P.pact * accScale('血月墜飾'); P.pact = 0; }
   if (hasAcc('雷鳴指環') && P.lastSkill !== i) P.volt = Math.min(3, P.volt + 1);
   P.lastSkill = i;
   if (ownAcc('賢者之石')) { const c = P.cds.map((v, j) => j).filter(j => j !== i && P.cds[j] > 0); if (c.length) P.cds[pick(c)]--; }   // 隨機一個其他技能 CD −1
@@ -733,7 +738,7 @@ async function useItemInBattle(idx) {
     const over = amt - (P.maxHp - P.hp);
     healUnit(P, amt);
     if (over > 0 && hasAcc('天使之羽')) {   // 溢出的回復變成守護天使：每 20% 最大生命擋下一次攻擊
-      const n = Math.min(3, Math.floor(over * accScale() / (P.maxHp * 0.2) + 1e-9));
+      const n = Math.min(3, Math.floor(over * accScale('天使之羽') / (P.maxHp * 0.2) + 1e-9));
       if (n > 0) { P.angel = Math.min(3, (P.angel || 0) + n); UI.float(P, `守護天使 ×${P.angel}`, 'status'); UI.log(`守護天使降臨，會擋下接下來 ${P.angel} 次攻擊`); }
     }
   } else if (it.category === '特殊道具') {
@@ -786,6 +791,7 @@ function rollIntent(E, t, charging) {
   else if (fx.shieldEvery && onCycle(E, fx.shieldEvery[0], t)) it = {k: 'shield'};
   else if (fx.randomAct) it = {k: 'rand', r: ri(0, 2)};
   else if (fx.every && onCycle(E, fx.every[0], t)) { const ex = fx.every[2] || {}; it = {k: 'special', m: ex.hits ? 1 : fx.every[1], hits: ex.hits || 1}; }
+  else if (E.teach && t === 1) it = {k: 'charge'};
   else if (t > 1 && chance(chargeChance(E))) it = {k: 'charge'};
   else {
     let hits = 1, m = 1;
@@ -811,7 +817,7 @@ function planIntent() {
   }
   E.intent = it;
   // 獵人斗篷扣：敵人開始蓄力或預告強力攻擊時，行動條 +50
-  if (hasAcc('獵人斗篷扣') && (it.k === 'heavy' || it.k === 'special') && E.turns > 0) { B.P.gauge = Math.min(100, B.P.gauge + 50 * accScale()); UI.log('察覺到危險，你搶先一步行動！'); }
+  if (hasAcc('獵人斗篷扣') && (it.k === 'heavy' || it.k === 'special') && E.turns > 0) { B.P.gauge = Math.min(100, B.P.gauge + 50 * accScale('獵人斗篷扣')); UI.log('察覺到危險，你搶先一步行動！'); }
   if (mythic('ranger')) {
     let ch = it.k === 'charge';
     while (E.future.length < 2) {
@@ -829,9 +835,9 @@ function updateIntentHP() {
   else if (fx.potionOnce && !E.potionDone && hpFrac(E) < fx.potionOnce[0]) E.intent = {k: 'potion', extra};
 }
 // 預估一下對玩家的傷害（不含爆擊與浮動）
-function shadowReady() { return hasAcc('影刃耳環') && B.E.gauge < 50 * accScale(); }   // 影刃耳環：敵人剛出完手
+function shadowReady() { return hasAcc('影刃耳環') && B.E.gauge < 50 * accScale('影刃耳環'); }   // 影刃耳環：敵人剛出完手
 // 不死圖騰：狂怒期間生命越低吸取越多（每少 10% 生命 +6%，最多 50%）
-function undyingSteal() { return Math.min(0.5, Math.floor((1 - hpFrac(B.P)) * 10 + 1e-9) * 0.06) * accScale(); }
+function undyingSteal() { return Math.min(0.5, Math.floor((1 - hpFrac(B.P)) * 10 + 1e-9) * 0.06) * accScale('不死圖騰'); }
 function oathReady() { return stHas(B.P, 'guard') && hasAcc('守誓者之盾'); }   // 守誓者之盾：防禦中不限次數
 // 敵人回合開始時才會觸發的強化（狂暴、第 2 階段），預告要先算進去
 function pendingAtkMul(E) {
@@ -847,7 +853,7 @@ function estOne(m, o = {}) {
   let mult = m;
   if (E.fx.execute && hpFrac(P) < E.fx.execute[0]) mult *= E.fx.execute[1];
   let x = atkOf(E) * pendingAtkMul(E) * mult * (1 - d / (d + 50));
-  if ((o.heavy || o.special) && hasAcc('鐵布衫')) x *= 1 - 0.5 * accScale();
+  if ((o.heavy || o.special) && hasAcc('鐵布衫')) x *= 1 - 0.5 * accScale('鐵布衫');
   return applyTakenMods(P, x, false);
 }
 // 第一下會被完全擋掉的狀態
@@ -951,7 +957,7 @@ async function enemyAct() {
   if (fx.summon && onCycle(E, fx.summon[0], E.turns)) { B.summonsE.push({turns: fx.summon[2], mul: fx.summon[1]}); UI.log(`${E.name}召喚了幫手`); }
   // 攻擊
   if (it.k === 'charge' && stHas(E, 'cursed') && hasAcc('咒術人偶')) {
-    UI.log(`${E.name}想蓄力，卻被詛咒反噬！`); await dealRaw(E, Math.round(atkOf(P) * accScale()), '詛咒反噬', 'dmg');
+    UI.log(`${E.name}想蓄力，卻被詛咒反噬！`); await dealRaw(E, Math.round(atkOf(P) * accScale('咒術人偶')), '詛咒反噬', 'dmg');
   } else if (it.k === 'charge') {
     E.charging = true; UI.enemySpecial(); AU.sfx('charge'); UI.float(E, '蓄力', 'status'); UI.log(`${E.name}正在蓄力……`); await sleep(400);
   } else if (it.k === 'heavy') {
@@ -962,7 +968,7 @@ async function enemyAct() {
     else if (r === 1) { healUnit(E, E.maxHp * 0.2); UI.log(`${E.name}吃了一顆糖`); }
     else { stAdd(P, 'slow', 1, 1); UI.float(P, '減速', 'status'); UI.log(`${E.name}讓你頭昏眼花`); }
   } else if (it.k === 'special' && stHas(E, 'cursed') && hasAcc('咒術人偶') && chance(0.5)) {
-    UI.log(`${E.name}的強力攻擊被詛咒反噬了！`); await dealRaw(E, Math.round(atkOf(P) * accScale()), '詛咒反噬', 'dmg');
+    UI.log(`${E.name}的強力攻擊被詛咒反噬了！`); await dealRaw(E, Math.round(atkOf(P) * accScale('咒術人偶')), '詛咒反噬', 'dmg');
   } else if (it.k === 'special') {
     const [, m, ex = {}] = fx.every;
     UI.enemySpecial();
@@ -1006,7 +1012,7 @@ async function eHit(mult, o = {}) {
   }
   if (stHas(P, 'mikiriStance') && (o.heavy || o.special)) {   // 月影耳墜：只看穿大招
     stDel(P, 'mikiriStance'); UI.float(P, '見切', 'miss'); UI.log('看穿了攻擊！');
-    await pHit(2 * accScale(), {sure: true}); return {miss: true, dmg: 0};
+    await pHit(2 * accScale('月影耳墜'), {sure: true}); return {miss: true, dmg: 0};
   }
   if (stHas(P, 'mirror')) {
     stDel(P, 'mirror');
@@ -1025,8 +1031,8 @@ async function eHit(mult, o = {}) {
     UI.float(P, '閃避', 'miss'); UI.log('你閃開了攻擊');
     if (G.cls === 'rogue') { P.gauge = Math.min(99, P.gauge + 30); }
     if (hasAcc('煙霧戒指')) stAdd(P, 'nextCrit', 1, 999);
-    if (hasAcc('疾風髮飾')) { P.gauge = Math.min(99, P.gauge + 50 * accScale()); UI.float(P, '疾風', 'status'); }
-    if (hasAcc('流水腕輪')) { healUnit(P, P.maxHp * 0.05 * accScale()); P.nextBoost *= 1 + 0.3 * accScale(); }
+    if (hasAcc('疾風髮飾')) { P.gauge = Math.min(99, P.gauge + 50 * accScale('疾風髮飾')); UI.float(P, '疾風', 'status'); }
+    if (hasAcc('流水腕輪')) { healUnit(P, P.maxHp * 0.05 * accScale('流水腕輪')); P.nextBoost *= 1 + 0.3 * accScale('流水腕輪'); }
     if (mythic('fencer')) addCombo(1);   // 永恆之舞：閃避也累積連擊
     if (stHas(P, 'mikiri')) await pHit(0.8, {skill: true, sure: true});
     return r;
@@ -1038,7 +1044,7 @@ async function eHit(mult, o = {}) {
   let oathHit = false;
   if (big && oathReady()) { oathHit = true; d = 0; UI.float(P, '完全擋下', 'status'); UI.log('守誓之盾擋下了這一擊！'); }
   else {
-    if (big && hasAcc('鐵布衫')) { d *= 1 - 0.5 * accScale(); E.gauge -= 50; UI.log('鐵布衫硬吃下來，反震延後了敵人的行動'); }
+    if (big && hasAcc('鐵布衫')) { d *= 1 - 0.5 * accScale('鐵布衫'); E.gauge -= 50; UI.log('鐵布衫硬吃下來，反震延後了敵人的行動'); }
     // 完美防禦：防禦中擋下蓄力重擊或強力攻擊，傷害改為 −75%，並削減敵人破防值 1
     if (big && stHas(P, 'guard') && !hasAcc('城塞之心')) {
       d *= 0.5; UI.float(P, '完美防禦', 'status'); UI.log('完美防禦！');
@@ -1055,14 +1061,14 @@ async function eHit(mult, o = {}) {
   if (d > 0) {
     if (hasAcc('血牙項鍊')) P.debt += d;
     if (ownAcc('審判之槍穗')) P.judge = Math.min(5, P.judge + 1);
-    if (big && hasAcc('老兵勳章')) { P.nextBoost *= 1 + 1 * accScale(); P.vetBreak = true; UI.log('老兵的反擊時機到了！'); }
+    if (big && hasAcc('老兵勳章')) { P.nextBoost *= 1 + 1 * accScale('老兵勳章'); P.vetBreak = true; UI.log('老兵的反擊時機到了！'); }
   }
   // 不屈紋章：生命首次低於 30% 時，回復已損生命 30%，接下來 3 回合受到的傷害減半
   if (P.hp > 0 && hasAcc('不屈紋章') && !P.unyieldUsed && hpFrac(P) < 0.3) {
-    P.unyieldUsed = true; healUnit(P, (P.maxHp - P.hp) * 0.3 * accScale()); stAdd(P, 'unyield', 1, 3);
+    P.unyieldUsed = true; healUnit(P, (P.maxHp - P.hp) * 0.3 * accScale('不屈紋章')); stAdd(P, 'unyield', 1, 3);
     UI.float(P, '不屈', 'status'); UI.log('不屈！回復了生命，接下來 3 回合受到的傷害減半');
   }
-  if (oathHit && !B.over) { UI.log('守誓反擊！'); await pHit(1.5 * accScale(), {sure: true}); }
+  if (oathHit && !B.over) { UI.log('守誓反擊！'); await pHit(1.5 * accScale('守誓者之盾'), {sure: true}); }
   P.noDmgTurns = 0; if (hasAcc('龍紋腰帶')) P.dragonStack = 0;
   UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer(d / P.maxHp, o.heavy || o.boom);
   if (E.fx.lifesteal) healUnit(E, d * E.fx.lifesteal);
@@ -1080,7 +1086,7 @@ async function eHit(mult, o = {}) {
   if (oh.cdUp && chance(oh.cdUp[0])) { const n = unlockedSkills(G.floor); if (n) P.cds[ri(0, n - 1)] += oh.cdUp[1]; }
   if (oh.steal && chance(oh.steal)) { const v = Math.min(G.gold, Math.round(10 * floorF(G.floor))); G.gold -= v; E.stolen += v; if (v) UI.log(`${E.name}偷走了 ${v} 金幣`); }
   // 鐵壁戒指：被打時反擊
-  if (!B.over && P.hp > 0 && hasAcc('鐵壁戒指') && stHas(P, 'guard')) { UI.log('防禦反擊！'); await pHit(1.0 * accScale(), {sure: true}); }
+  if (!B.over && P.hp > 0 && hasAcc('鐵壁戒指') && stHas(P, 'guard')) { UI.log('防禦反擊！'); await pHit(1.0 * accScale('鐵壁戒指'), {sure: true}); }
   await checkDeathAsync(P);
   return {...r, dmg: d};
 }
@@ -1101,7 +1107,7 @@ async function checkDeathAsync(u) {
   }
   B.over = true; B.result = 'win'; AU.sfx('enemyDie');
   if (u.fx.explodeDeath) { UI.log(`${u.name}爆炸了！`); const d = Math.round(u.atk * u.fx.explodeDeath); B.P.hp = Math.max(1, B.P.hp - d); UI.float(B.P, d, 'dmg'); }
-  if (hasAcc('暴風腰帶')) healUnit(B.P, B.P.maxHp * 0.1 * accScale());
+  if (hasAcc('暴風腰帶')) healUnit(B.P, B.P.maxHp * 0.1 * accScale('暴風腰帶'));
 }
 
 async function finishBattle() {
@@ -1128,8 +1134,8 @@ async function finishBattle() {
   if (dropKind === 'elite' && chance(0.5)) drops.push({type: 'item', item: SEED_NAMES[pick(['hp', 'atk', 'def', 'spd', 'crit', 'eva'])]});
   // 狩獵護符：精英、頭目必定多掉珍品道具；一般戰鬥 25% 多掉常見道具
   if (hasAcc('狩獵護符')) {
-    if (E.rank !== '基本') { if (chance(accScale())) drops.push({type: 'item', item: rollSpecial('珍品')}); }
-    else if (chance(0.25 * accScale())) drops.push({type: 'item', item: rollSpecial('常見')});
+    if (E.rank !== '基本') { if (chance(accScale('狩獵護符'))) drops.push({type: 'item', item: rollSpecial('珍品')}); }
+    else if (chance(0.25 * accScale('狩獵護符'))) drops.push({type: 'item', item: rollSpecial('常見')});
   }
   return {result: 'win', monster: E, gold, drops};
 }

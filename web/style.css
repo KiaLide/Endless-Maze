@@ -473,3 +473,9 @@ body { background: var(--ink); }
 .pick-tx p { text-wrap: pretty; }
 .pick-tx small { color: #c3b8cf; }
 .modal.pick .modal-btns .btn:disabled { opacity: 1; filter: grayscale(1) brightness(.6); }
+
+/* 飾品要等之後學會技能才會發揮 */
+.pick-need { display: block; margin-top: 4px; color: #e8c36a; font-size: .85em; }
+small.pick-need { font-size: .8em; }
+/* 第二個飾品欄開放 */
+.slot-open { margin: 0 0 8px; padding: 8px 10px; border: 1px solid #e8c36a; border-radius: 8px; background: rgba(232,195,106,.12); color: #f3dca0; font-weight: 600; text-align: center; }

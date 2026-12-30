@@ -184,6 +184,7 @@ const BODY = {
 const DMG_NAMES = {slash: '斬擊', magic: '魔法', dot: '持續'};
 const CLASS_DMG = {wizard: 'magic', cleric: 'magic', witch: 'magic'};   // 其餘職業為斬擊
 const BREAK_MAX = {基本: 2, 精英: 4, 頭目: 6};
+const EARLY_FLOORS = 2, EARLY_HP = 1.5, EARLY_BREAK = 3;   // 前兩層教學段的一般怪
 const MON_BODY = {};
 [
   ['肉體', '野狼 毒菇人 哥布林斥候 巨角野豬 哥布林薩滿 狼王・灰鬃 哥布林戰將 毒蛛女王 鋸齒魚人 沼澤蛙 鱷魚獵手 魚人祭司 深潭電鰻 魚人隊長 深海巨鯨 火蜥蜴 礦坑地精 火焰蝙蝠 地獄犬 礦坑監工 炎龍 冰狼 屍鴉群 小惡魔 深淵觸手 魅魔 地獄領主 深淵魔將 古堡蝙蝠群 吸血蝙蝠 地牢獄卒 瘟疫鼠群 斷頭台處刑者 煉金失敗品 古堡獵犬 宮廷小丑 處刑人 瘋狂煉金術士 鍊金之王'],
