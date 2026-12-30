@@ -908,7 +908,7 @@ async function doBattle(kind, loot) {
 // 非本職裝備的提示
 function offTag(type, it) {
   if (type === 'weapon' && it.cls !== G.cls) return '<span class="tag warn">非本職：技能效果 ×0.75</span>';
-  if (type === 'acc' && ACCS[it.idx].class_id !== G.cls) return '<span class="tag warn">非本職：技能詞條無效，其餘 ×0.75</span>';
+  if (type === 'acc' && ACCS[it.idx].class_id !== G.cls) return '<span class="tag warn">非本職：詞條效果 ×0.75，跟技能有關的部分無效</span>';
   return '';
 }
 // 換上這件裝備後整體能力的變化（含城塞之心這類依其他能力計算的加成）
@@ -929,7 +929,7 @@ function cmpCard(title, type, it, base, slot) {
   const r = rarityOf(type, it);
   let extra = '';
   if (type === 'weapon') { const own = it.cls === G.cls; extra = `<p class="tag ${own ? 'good' : 'warn'}">${CHAR[it.cls].weapon_type}${own ? '・本職' : '・非本職（技能效果 ×0.75）'}</p>${mythicLine(it)}`; }
-  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職：技能詞條無效，其餘 ×0.75）'}</p><p class="affix">${a.affix}</p>`; }
+  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職：詞條效果 ×0.75，跟技能有關的部分無效）'}</p><p class="affix">${a.affix}</p>`; }
   if (type === 'armor') extra = `<p class="tag">${ARMOR[it.set][0].set_name}・${ARMOR[it.set][0].type}</p>`;
   const tierT = type === 'acc' ? '' : `第 ${it.tier} 階・`;
   const delta = base !== undefined && title !== '目前' ? deltaHtml(type, it, base, slot) : '';
@@ -972,7 +972,7 @@ function accVerdict(it) {
 function accLine(it) {
   const a = ACCS[it.idx], own = a.class_id === G.cls, r = rarityOf('acc', it);
   return `<div class="cmp-head">${equipIcon('acc', it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName('acc', it)}</b><small>${a.class_name}・${a.style}</small></div></div>
-    <p class="sline">${statLine(equipStats('acc', it))}</p>${own ? '' : '<p class="tag warn">非本職：技能詞條無效，其餘 ×0.75</p>'}<p class="affix${own ? '' : ' off'}">${a.affix}</p>`;
+    <p class="sline">${statLine(equipStats('acc', it))}</p>${own ? '' : '<p class="tag warn">非本職：詞條效果 ×0.75，跟技能有關的部分無效</p>'}<p class="affix">${a.affix}</p>`;
 }
 function accSlotRow(k, it, acts) {
   const other = G[k === 'acc' ? 'acc2' : 'acc'], c = accClash(it, other);
@@ -985,7 +985,7 @@ function accSlotRow(k, it, acts) {
 // 熔煉進這件後主數值的變化，例如「防禦 +1」
 function smeltGain(k) {
   const c = G[k], m = ACCS[c.idx].main_stat, v = accStats({...c, roll: smeltRoll('acc', c)})[m] - accStats(c)[m];
-  return v > 0 ? `${STAT_NAMES[m]} +${fmtPct(v)}${m === 'crit' || m === 'eva' ? '%' : ''}` : '已到上限';
+  return `${STAT_NAMES[m]} +${fmtPct(v)}${m === 'crit' || m === 'eva' ? '%' : ''}`;
 }
 // mode：{head, title, price, smelt（可以熔煉）, no（「不要」按鈕的字）}；回傳 'acc'、'acc2'、'smelt:acc'、'smelt:acc2' 或 'no'
 async function accSlotModal(it, mode) {
@@ -1118,7 +1118,7 @@ async function merchant() {
         const head = a ? `${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職）'}` : g.type === 'weapon' ? `第 ${g.item.tier} 階・${CHAR[g.item.cls].weapon_type}${g.item.cls === G.cls ? '・本職' : '・非本職'}` : `第 ${g.item.tier} 階・防具`;
         sub = `<small>${head}</small>${a ? `<small class="affix">${a.affix}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
       }
-      const poor = G.gold < g.price;
+      const poor = G.gold + (g.type === 'acc' && !accTarget(g.item) ? Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) : 0) < g.price;
       return `<button class="shop-item${poor ? ' poor' : ''}${g.fixed ? ' fixed' : ''}" data-i="${i}" ${g.sold ? 'disabled' : ''}>${g.type === 'item' ? spr(itemIcon(g.item), 2) : equipIcon(g.type, g.item, 2)}
         <span class="si-name">${name}${sub}</span><span class="si-price">${g.sold ? '售出' : g.price}</span></button>`;
     }).join('')}</div>
@@ -1158,7 +1158,7 @@ async function merchant() {
     }
     // 裝備：先跟目前的比較，再決定要不要買
     let slot = g.type === 'acc' ? accTarget(g.item) : null;
-    if (g.type === 'acc' && !slot) { if (G.gold + sellValue('acc', G.acc) < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; } slot = await askAccSlot(g.item, `買下飾品：要換掉哪一件？`, g.price); if (!slot) continue;
+    if (g.type === 'acc' && !slot) { if (G.gold + Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; } slot = await askAccSlot(g.item, `買下飾品：要換掉哪一件？`, g.price); if (!slot) continue;
       const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy');
       withMaxHpChange(() => { G[slot] = g.item; }); toast(`換上${equipName('acc', g.item)}，舊飾品換成 ${back} 金幣`); continue; }
     const cur = g.type === 'acc' ? G[slot] : curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;

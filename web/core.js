@@ -315,7 +315,9 @@ function makeDrop(kind, loot) {
 }
 // 熔煉：吃掉新裝備，讓目前同欄位的裝備數值 +5%，最多到 130%
 const SMELT_MAX = 1.3;
-function canSmelt(type, slot) { const c = G[slot || type]; return !!c && c.roll < SMELT_MAX - 1e-9; }
+// 飾品主數值不會再增加時就算到上限，不給熔煉（避免白熔）
+function canSmelt(type, slot) { const c = G[slot || type]; if (!c || c.roll >= SMELT_MAX - 1e-9) return false;
+  if (type !== 'acc') return true; const m = ACCS[c.idx].main_stat; return accStats({...c, roll: smeltRoll('acc', c)})[m] > accStats(c)[m]; }
 // 熔煉後的數值：+5%；飾品主數值小，四捨五入後沒變時再往上加，保證主數值至少多 1（到上限為止）
 function smeltRoll(type, c) {
   const step = r => Math.min(SMELT_MAX, Math.round(r * 100) / 100);

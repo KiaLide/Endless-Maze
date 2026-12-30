@@ -495,7 +495,6 @@ small.pick-need { font-size: .8em; }
 .acc-pick .affix.off { color: var(--dim); }
 .acc-pick .tag.warn { color: #e7b04b; }
 .delta .dl { color: var(--dim); }
-.acc-act small { white-space: nowrap; }
 .acc-act.smelt { background: transparent; border-style: dashed; }
 .acc-pick .win-line { text-align: left; }
 .modal-btns .btn.ghost { background: transparent; color: var(--dim); border-color: #3a3045; }
