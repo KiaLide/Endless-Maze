@@ -985,7 +985,7 @@ function accSlotRow(k, it, acts) {
 async function accSlotModal(it, mode) {
   const rows = ACC_SLOTS.map(k => {
     const acts = [[mode.price ? `付 ${mode.price} 換上` : '換成新的', k, `舊的換成 ${sellValue('acc', G[k])} 金幣`]];
-    if (mode.smelt === k) acts.push(['熔煉進這件', 'smelt', '新的當材料，這件變強']);
+    if (mode.smelt === k) acts.push(['熔煉進這件', 'smelt', '這件變強']);
     return accSlotRow(k, it, acts);
   }).join('');
   const p = modal(`<div class="cmp acc-pick">${mode.head ? `<p class="win-line">${mode.head}</p>` : ''}<h3>${mode.title}</h3>
