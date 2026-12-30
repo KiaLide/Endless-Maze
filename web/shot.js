@@ -2,6 +2,7 @@
 (async () => {
   await new Promise(r => setTimeout(r, 600));
   const sc = location.hash.slice(1);
+  const zw = +new URLSearchParams(location.search).get('w'); if (zw) document.documentElement.style.zoom = innerWidth / zw;   // 模擬窄手機寬度
   try { localStorage.removeItem('em-hints'); localStorage.setItem('em-played', '1'); } catch (e) {}
   const setup = (cls, floor) => { playerName = '小麥'; newGame('小麥', cls); G.floor = floor; G.merchantStep = -1; G.hp = maxHp(); show('scr-game'); setMode('explore'); refreshHud(); AU.music && AU.music(null); };
   const A = n => ACCS.findIndex(a => a.name === n);
