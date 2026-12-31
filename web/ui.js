@@ -918,21 +918,22 @@ function hintMark(key) { let seen = {}; try { seen = JSON.parse(localStorage.get
 function hintOnce(key, text) {
   if (hintSeen(key) || (hintCur && hintCur.key === key) || hintQ.some(q => q.key === key)) return;
   if (window.__fast) { hintMark(key); return; }
-  hintQ.push({key, text, pri: HINT_PRI[key] || 3});
+  hintQ.push({key, text, pri: HINT_PRI[key] || 3, mode: ($('#scr-game') || {dataset: {}}).dataset.mode});   // 只在同一個畫面（探索或戰鬥）出現
   hintQ.sort((x, y) => y.pri - x.pri);
   hintPump();
 }
 function hintPump() {
   const h = $('#hint-line'); if (!h) return;
-  if (!hintCur && hintQ.length && $('#modal').hidden) {
-    hintCur = hintQ.shift(); hintCur.shown = 0; hintActed = false;
+  const mode = ($('#scr-game') || {dataset: {}}).dataset.mode, qi = hintQ.findIndex(q => !q.mode || q.mode === mode);
+  if (!hintCur && qi >= 0 && $('#modal').hidden) {
+    hintCur = hintQ.splice(qi, 1)[0]; hintCur.shown = 0; hintActed = false;
     h.textContent = hintCur.text; h.hidden = false; AU.sfx('ding');
   }
   if (!hintOnce.timer && (hintCur || hintQ.length)) hintOnce.timer = setInterval(hintTick, 250);
 }
 function hintTick() {
   const h = $('#hint-line');
-  if (!hintCur) { if (hintQ.length) hintPump(); else { clearInterval(hintOnce.timer); hintOnce.timer = null; } return; }
+  if (!hintCur) { const mode = ($('#scr-game') || {dataset: {}}).dataset.mode; if (hintQ.some(q => !q.mode || q.mode === mode)) hintPump(); else { clearInterval(hintOnce.timer); hintOnce.timer = null; } return; }
   const paused = !$('#modal').hidden || $('#scr-game').hidden;
   h.hidden = paused;
   if (paused) return;
@@ -949,13 +950,14 @@ function hintReset() {
 let busy = false;
 function setMode(m) {
   const prevMode = $('#scr-game').dataset.mode;
-  if (prevMode !== m) { hintReset(); hintPump(); }
+  if (prevMode !== m) hintReset();
   if (m !== 'battle') $('#log').textContent = '';   // 離開戰鬥就清掉戰鬥訊息
   if (m === 'explore' && !(B && B.result === 'lose')) exploreMusic();
   $('#ctrl-explore').hidden = m !== 'explore';
   $('#ctrl-battle').hidden = m !== 'battle';
   $('#battle-top').hidden = m !== 'battle';
   $('#scr-game').dataset.mode = m;
+  if (prevMode !== m) hintPump();
   if (m !== 'battle') $('#bt-intent').hidden = true;
   if (G) renderRoutes();
   requestAnimationFrame(fitView);
