@@ -448,10 +448,12 @@ function renderView() {
     if (E && (E.rank === '精英' || E.rank === '頭目')) { vctx.shadowColor = E.rank === '頭目' ? '#ffcc33' : '#ff3b3b'; vctx.shadowBlur = 10 + 4 * pulse; }
     vctx.drawImage(oc, 0, 0, ow, oh, ox, oy, ow, oh);
     vctx.shadowBlur = 0;
-    // 留一份怪物的樣子給碎裂用
-    if (!_snap) _snap = document.createElement('canvas');
-    if (_snap.width !== ow || _snap.height !== oh) { _snap.width = ow; _snap.height = oh; }
-    const sc = _snap.getContext('2d'); sc.clearRect(0, 0, ow, oh); sc.drawImage(oc, 0, 0, ow, oh, 0, 0, ow, oh);
+    // 留一份怪物的樣子給碎裂用（被打閃白的那幾格不留，碎片才是怪物本來的顏色）
+    if (!(scene.monFlash > 0.1)) {
+      if (!_snap) _snap = document.createElement('canvas');
+      if (_snap.width !== ow || _snap.height !== oh) { _snap.width = ow; _snap.height = oh; }
+      const sc = _snap.getContext('2d'); sc.clearRect(0, 0, ow, oh); sc.drawImage(oc, 0, 0, ow, oh, 0, 0, ow, oh);
+    }
     if (charging) {
       const bx = W / 2, by = oy - 6 + Math.sin(performance.now() / 120) * 1.5;
       vctx.font = '700 14px Silkscreen, monospace'; vctx.textAlign = 'center'; vctx.lineWidth = 3; vctx.strokeStyle = '#000';
@@ -2178,7 +2180,7 @@ function dnFloat(u, text, cls, o = {}) {
     if (lane === 'H') dnH++;
     x = mb.x + mb.w / 2 + off * mb.w;
     y = Math.max(0.22, mb.y + 0.15 * mb.h);
-    if (lane === 'T') { x = mb.x + mb.w / 2; y = Math.max(0.12, y - 0.1); }
+    if (lane === 'T') { x = mb.x + mb.w / 2; y = Math.max(0.08, y - 0.17); }   // 狀態字放高一點，不被往上推的數字蓋到
   } else if (lane === 'S') {
     dnSide ^= 1; x = mb.x + mb.w / 2 + (dnSide ? 0.45 : -0.45) * mb.w; y = mb.y + mb.h * 0.5;
   } else if (lane === 'P') {
