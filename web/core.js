@@ -152,12 +152,14 @@ function resPartner(idx) {
   }
   return null;
 }
-// 夥伴優先：身上有一件能共鳴、夥伴這局還沒被送過 → 送一次（頭目寶物第一次抽、暗商的飾品格）
-function resGift(excl = []) {
+// 夥伴優先：身上有一件能共鳴、這組還沒發現過、夥伴這局還沒被送過 → 送一次（頭目寶物第一次抽、暗商的飾品格）
+// mark=false：先不記（暗商買下才算送過）
+function resGift(excl = [], mark = true) {
   if (!G.slot2 && G.floor < 5) return null;
   const worn = accList(), off = G.resGift || (G.resGift = []), c = [];
   for (const r of RESONANCES) {
     if (r.cls && r.cls !== G.cls) continue;
+    if (typeof codexHas === 'function' && codexHas('res', r.id)) continue;   // 發現過的照一般機率
     for (const [have, want] of [[r.a, r.b], [r.b, r.a]]) {
       if (!worn.some(a => ACCS[a.idx].name === have)) continue;
       const i = ACCS.findIndex(a => a.name === want);
@@ -165,7 +167,7 @@ function resGift(excl = []) {
     }
   }
   if (!c.length) return null;
-  const i = pick(c); off.push(i); return i;
+  const i = pick(c); if (mark) off.push(i); return i;
 }
 function accTarget(it) {
   const same = ACC_SLOTS.find(k => G[k] && G[k].idx === it.idx); if (same) return same;
@@ -346,7 +348,7 @@ function makeDrop(kind, loot) {
   G.heatOn = hot;
   const d = makeDrop0(kind, loot);
   G.heatOn = false;
-  if (hot && d && d.type !== 'item') { d.heat = true; G.heat = 0; }
+  if (hot && d && d.type !== 'item') { d.heat = true; G.heat = 0; (d.options || [d]).forEach(o => { if (o.item) o.item.hot = 1; }); }   // hot：這件是火苗保底的（卡片上刻痕旁有小火苗；熔煉進去多亮一格）
   return d;
 }
 function makeDrop0(kind, loot) {
@@ -384,7 +386,7 @@ function smeltRoll(type, c) {
     while (r < SMELT_MAX - 1e-9 && accStats({...c, roll: r})[m] <= before) r = step(r + 0.01); }
   return r;
 }
-function smelt(type, slot) { const c = G[slot || type]; if (c.r0 == null) c.r0 = c.roll; c.roll = smeltRoll(type, c); }   // r0：掉落時的數值（刻痕暗金的部分）
+function smelt(type, slot, nw) { const c = G[slot || type]; if (c.r0 == null) c.r0 = c.roll; c.roll = smeltRoll(type, c); if (nw && nw.hot && c.roll < SMELT_MAX - 1e-9) c.roll = smeltRoll(type, c); }   // 吃掉火苗保底的那件：多亮一格   // r0：掉落時的數值（刻痕暗金的部分）
 // 刻痕：固定 9 格，每格 5%，從 85% 到 130%
 const notchOf = r => clamp(Math.floor((r - 0.85) / 0.05 + 1e-6), 0, 9);
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%

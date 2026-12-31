@@ -196,19 +196,19 @@ const MON_BODY = {};
 // ============ 飾品共鳴：兩件特定飾品同時帶著時多一個效果（畫面只寫文字，不寫數字） ============
 // cls：只有這個職業帶才有效（null＝所有職業）
 const RESONANCES = [
-  {id: 'afterimage', name: '殘影', a: '煙霧戒指', b: '疾風髮飾', cls: null, text: '閃避成功後，行動條直接加滿'},
+  {id: 'afterimage', name: '殘影', a: '煙霧戒指', b: '疾風髮飾', cls: null, text: '閃避成功後，下一個行動一定輪到你'},
   {id: 'venom',      name: '劇毒', a: '蛇牙項鍊', b: '毒藤箭袋', cls: null, text: '毒層的傷害變得更重'},
   {id: 'hellfire',   name: '業火', a: '熔岩寶珠', b: '毒蛛胸針', cls: null, text: '普通攻擊更容易讓敵人灼燒'},
   {id: 'seize',      name: '搶攻', a: '疾風腰帶', b: '獵人斗篷扣', cls: null, text: '戰鬥開始時連續行動兩次'},
   {id: 'cloud',      name: '行雲', a: '舞者腳鍊', b: '龍紋腰帶', cls: null, text: '受到傷害時，兩件累積的效果只少一半'},
-  {id: 'tough',      name: '硬漢', a: '鐵布衫', b: '老兵勳章', cls: null, text: '硬吃大招時，削減敵人的破防值'},
+  {id: 'tough',      name: '硬漢', a: '鐵布衫', b: '老兵勳章', cls: null, text: '大招打在身上時，削減敵人的破防值'},
   {id: 'smash',      name: '碎勢', a: '巨人腕環', b: '破軍護符', cls: null, text: '普通攻擊打斷蓄力時，削減敵人的破防值'},
   {id: 'harvest',    name: '豐收', a: '狩獵護符', b: '金幣袋', cls: null, text: '偷到的和多掉的道具，都變成珍品'},
   {id: 'deathfight', name: '死戰', a: '狂戰士之血', b: '不屈紋章', cls: 'berserker', text: '不屈期間，蠻勇的增傷直接到最大'},
   {id: 'iron',       name: '鐵律', a: '城塞之心', b: '審判之槍穗', cls: 'knight', text: '架盾時被打中，審判累積得更快'},
-  {id: 'radiance',   name: '聖輝', a: '慈光念珠', b: '聖印護符', cls: null, text: '溢出的回復變成神聖傷害時，也會累積聖印'},
+  {id: 'radiance',   name: '聖輝', a: '慈光念珠', b: '聖印護符', cls: null, text: '溢出回復造成的神聖傷害也吃聖印加成，而且不消耗聖印'},
   {id: 'rot',        name: '腐咒', a: '咒術人偶', b: '毒蛛胸針', cls: 'witch', text: '詛咒也算一種持續傷害'},
   {id: 'taichi',     name: '太極', a: '氣功念珠', b: '流水腕輪', cls: 'monk', text: '運氣之後的下一擊更重'},
-  {id: 'icefire',    name: '冰火', a: '熔岩寶珠', b: '永凍水晶', cls: null, text: '碎冰時，敵人身上的灼燒一次燒完'},
+  {id: 'icefire',    name: '冰火', a: '熔岩寶珠', b: '永凍水晶', cls: null, text: '被凍結或減速的敵人，灼燒每回合燒兩次'},
   {id: 'cleave',     name: '斬鐵', a: '雙刃徽章', b: '破軍護符', cls: null, text: '敵人蓄力時，連斬一開始就追加兩斬'},
 ];

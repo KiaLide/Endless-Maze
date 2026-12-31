@@ -77,7 +77,7 @@ var AU = (() => {
   }
   const SCALE = [0, 2, 4, 5, 7, 9, 11, 12, 14];   // 熔煉的「叮」：第 1 格 Do、第 2 格 Re……
   // 音樂壓低 0.3 秒（破防、頭目登場、神話掉落）
-  function duck() { if (!ctx) return; const t = ctx.currentTime, g = musicBus.gain, v = SETTINGS.mute ? 0 : (SETTINGS.music / 100) * 0.35; g.cancelScheduledValues(t); g.setValueAtTime(v * 0.3, t); g.linearRampToValueAtTime(v, t + 0.3); }
+  function duck(hold = 0) { if (!ctx) return; const t = ctx.currentTime, g = musicBus.gain, v = SETTINGS.mute ? 0 : (SETTINGS.music / 100) * 0.35; g.cancelScheduledValues(t); g.setValueAtTime(v * 0.3, t); if (hold) g.setValueAtTime(v * 0.3, t + hold); g.linearRampToValueAtTime(v, t + hold + (hold ? 0.4 : 0.3)); }   // hold：壓低後維持幾秒
 
   // ---------- 音效 ----------
   const STEP_MAT = [
@@ -128,7 +128,7 @@ var AU = (() => {
     evBad: (p = {}) => { const t = Math.max(0, Math.min(3, p.tier || 0)), n = [[0, -1], [0, -3, -6], [0, -3, -6, -12], [0, -1, -6, -7, -12, -13]][t]; n.forEach((s, i) => S('square', 330 * Math.pow(2, s / 12), 0.14, 0.08, i * 0.09)); if (t >= 2) S('triangle', 55, 0.6, 0.2); },
     // 掉落依 6 級稀有度；神話用號角
     drop: (p = {}) => { const r = Math.max(0, Math.min(5, p.rare || 0)); for (let i = 0; i <= r; i++) S('square', 659 * Math.pow(2, [0, 4, 7, 12, 16, 19][i] / 12), 0.09, 0.05, i * 0.06); },
-    mythic: () => { duck(); [0, 0, 7, 12].forEach((s, i) => S('sawtooth', 220 * Math.pow(2, s / 12), i === 3 ? 0.8 : 0.22, 0.09, i * 0.18)); S('triangle', 110, 1.2, 0.15); },
+    mythic: () => { duck(1.0); [0, 0, 7, 12].forEach((s, i) => S('sawtooth', 220 * Math.pow(2, s / 12), i === 3 ? 0.8 : 0.22, 0.09, i * 0.18)); S('triangle', 110, 1.2, 0.15); },
     bossIn: () => { duck(); S('triangle', 55, 1.0, 0.3, 0, {slide: 45}); N(0.8, 0.15, 200, 0, 'lowpass'); },
     heart: () => { S('sine', 60, 0.12, 0.3); S('sine', 55, 0.14, 0.25, 0.16); },
     // 熔煉：雜訊由低往高掃 0.25 秒 → 小聲金屬短響 → 「叮」（音高＝亮到第幾格）；九格全亮改成四音上行
@@ -136,17 +136,19 @@ var AU = (() => {
       sweep(0.25, 0.14, 300, 4000);
       S('square', 1568, 0.05, 0.03, 0.25); N(0.05, 0.05, 6500, 0.25, 'highpass');
       if (p.full) [0, 4, 7, 12].forEach((x, i) => S('square', 523 * Math.pow(2, x / 12), 0.12, 0.06, 0.32 + i * 0.07));
-      else S('triangle', 523 * Math.pow(2, SCALE[Math.max(0, Math.min(8, (p.notch || 1) - 1))] / 12), 0.3, 0.12, 0.32);
+      else { const nt = n => 523 * Math.pow(2, SCALE[Math.max(0, Math.min(8, n - 1))] / 12);
+        if (p.two) { S('triangle', nt((p.notch || 2) - 1), 0.2, 0.12, 0.32); S('triangle', nt(p.notch || 2), 0.3, 0.12, 0.44); }   // 火苗保底熔煉：跳兩個音
+        else S('triangle', nt(p.notch || 1), 0.3, 0.12, 0.32); }
     },
     // 火苗長大：很小聲的三角波短音＋高頻劈啪，1～3 級音高依序升；用掉：兩音上行
-    heatUp: (p = {}) => { const f = [0, 392, 494, 587][Math.max(1, Math.min(3, p.lv || 1))]; S('triangle', f, 0.1, 0.06); N(0.03, 0.05, 7000, 0.02, 'highpass'); N(0.02, 0.04, 8000, 0.07, 'highpass'); },
+    heatUp: (p = {}) => { const f = [0, 784, 988, 1175][Math.max(1, Math.min(3, p.lv || 1))]; S('triangle', f, 0.1, 0.06); N(0.03, 0.05, 7000, 0.02, 'highpass'); N(0.02, 0.04, 8000, 0.07, 'highpass'); },
     heatUse: () => { S('square', 784, 0.06, 0.05); S('square', 1175, 0.1, 0.05, 0.06); },
     // 光團前的輕上揚（史詩以上）
     dropRise: () => sweep(0.2, 0.06, 800, 5000),
     // 重抽：buy＋三下短雜訊「啪」，和三張卡翻面同步
     reroll: () => { S('square', 988, 0.06, 0.05); S('square', 1318, 0.1, 0.05, 0.06); [0.1, 0.2, 0.3].forEach(d => N(0.03, 0.12, 3500, d)); },
     // 共鳴：兩個差一點點的方波拍頻 → 0.3 秒後合成完美五度＋三角波低音（約 0.7 秒）
-    resonate: () => { duck(); S('square', 440, 0.3, 0.05); S('square', 446, 0.3, 0.05); S('square', 440, 0.4, 0.05, 0.3); S('square', 660, 0.4, 0.05, 0.3); S('triangle', 110, 0.45, 0.16, 0.3); },
+    resonate: () => { duck(0.6); S('square', 440, 0.4, 0.05); S('square', 450, 0.4, 0.05); S('square', 440, 0.4, 0.05, 0.4); S('square', 660, 0.4, 0.05, 0.4); S('triangle', 110, 0.45, 0.16, 0.4); },
     ding: () => S('triangle', 1318, 0.12, 0.05),
   };
   function sfx(name, p) {

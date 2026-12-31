@@ -39,21 +39,23 @@ function equipIcon(type, item, scale = 2) {
   return spr(itemIcon(item), scale);
 }
 // 裝備圖示＋圖示正下方的熔煉刻痕（暗金＝掉落時就有、亮金＝熔煉加上去、暗＝還沒亮）；九格全亮外圈熔鐵光
-function ruler(it) {
+// rk：{faint}＝整條淡掉（要被熔掉的新裝備）；{pre: n}＝熔煉後會亮到第 n 格，先預閃
+function ruler(it, rk) {
   if (!it || it.roll == null) return '';
-  const n = notchOf(it.roll), n0 = Math.min(n, notchOf(it.r0 != null ? it.r0 : it.roll));
-  let h = ''; for (let i = 0; i < 9; i++) h += `<i class="${i < n0 ? 'a' : i < n ? 'b' : ''}"></i>`;
-  return `<span class="ruler" aria-hidden="true">${h}</span>`;
+  const n = notchOf(it.roll), n0 = Math.min(n, notchOf(it.r0 != null ? it.r0 : it.roll)), pre = rk && rk.pre || 0;
+  let h = ''; for (let i = 0; i < 9; i++) h += `<i class="${i < n0 ? 'a' : i < n ? 'b' : i < pre ? 'pre' : ''}"></i>`;
+  return `<span class="ruler${rk && rk.faint ? ' faint' : ''}" aria-hidden="true">${h}${it.hot ? '<em class="r-hot"></em>' : ''}</span>`;
 }
-function gearIco(type, it, scale = 2) {
+function gearIco(type, it, scale = 2, rk) {
   const full = it && it.roll != null && notchOf(it.roll) >= 9;
   const res = type === 'acc' && G && accList().includes(it) && resActive().some(r => r.a === ACCS[it.idx].name || r.b === ACCS[it.idx].name);   // 共鳴中：青綠外框光
-  return `<span class="gico${full ? ' molten' : ''}${res ? ' res-on' : ''}">${equipIcon(type, it, scale)}${ruler(it)}</span>`;
+  return `<span class="gico${full ? ' molten' : ''}${res ? ' res-on' : ''}">${equipIcon(type, it, scale)}${ruler(it, rk)}</span>`;
 }
 // 新飾品卡片上的鍊環：發現過＝「會和○○共鳴」；沒發現過＝「？」鍊環（都不寫效果）
 function resLine(it) {
   const p = it && it.idx != null ? resPartner(it.idx) : null; if (!p) return '';
-  return codexHas('res', p.r.id) ? `<p class="res-line">${chainIco()}會和「${p.other}」共鳴</p>` : `<p class="res-line">${chainIco(true)}好像會和身上的某件起反應</p>`;
+  if (!codexHas('res', p.r.id)) { const c = codexData(); if (c.resq[p.r.id] == null) { c.resq[p.r.id] = it.idx; try { localStorage.setItem('em-codex', JSON.stringify(c)); } catch (e) {} } }
+  return codexHas('res', p.r.id) ? `<p class="res-line">${chainIco()}會和「${p.other}」共鳴</p>` : `<p class="res-line q">${chainIco(true)}好像會和身上的某件起反應</p>`;
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
 
@@ -555,7 +557,7 @@ function flameSvg(lv) {
     if (lv === 3) [[2 + f % 2, -1 - f], [9 - f % 2, 1 - f * 1.5]].forEach(([x, y]) => { r += `<rect x="${x}" y="${Math.round(y)}" width="1" height="1" fill="#fff2a8"/>`; });
     frames += `<g class="fl f${f}">${r}</g>`;
   });
-  return FLAME_SVG[lv] = `<svg viewBox="0 -4 12 20" width="12" height="20" shape-rendering="crispEdges">${frames}</svg>`;
+  return FLAME_SVG[lv] = `<svg viewBox="0 -4 12 20" width="24" height="40" shape-rendering="crispEdges">${frames}</svg>`;
 }
 // 熄滅：三格灰煙往上飄
 function smokeSvg() {
@@ -565,7 +567,7 @@ function smokeSvg() {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 12; x++) { const d = Math.hypot(x + 0.5 - 6 - f * 0.5, y + 0.5 - cy); if (d <= rr) r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${d < rr * 0.5 ? '#a8a2ae' : '#6e6874'}"/>`; }
     frames += `<g class="sm f${f}" opacity="${op}">${r}</g>`;
   });
-  return `<svg viewBox="0 -4 12 20" width="12" height="20" shape-rendering="crispEdges">${frames}</svg>`;
+  return `<svg viewBox="0 -4 12 20" width="24" height="40" shape-rendering="crispEdges">${frames}</svg>`;
 }
 function renderHeat(force) {
   const el = $('#hud-heat'); if (!el || !G || (el.dataset.busy && !force)) return;
@@ -578,6 +580,7 @@ function heatFx(k) {
   if (k === 'out') {   // 熄滅：灰煙，不閃紅、不出聲
     el.dataset.busy = 1; el.dataset.lv = 0; el.innerHTML = smokeSvg(); el.classList.add('smoke');
     setTimeout(() => { el.classList.remove('smoke'); delete el.dataset.busy; renderHeat(true); }, 500);
+    hintOnce('heatout', '被大招直接打中，火苗熄了');
     return Promise.resolve();
   }
   if (k === 'up') { renderHeat(true); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); AU.sfx('heatUp', {lv: G.heat}); return Promise.resolve(); }
@@ -599,12 +602,13 @@ async function dropGlow(d) {
   const myth = rr >= 5 || (d.item && d.item.myth), lv = myth ? 5 : rr;
   const pal = myth ? RARITY_COLOR['神話'] : RARITY_COLOR[rarityOf(d.type, d.item)];
   const res = d.type === 'acc' && typeof resPartner === 'function' && resPartner(d.item.idx);
+  const mid = '#' + [1, 3, 5].map(i => Math.round((parseInt(pal.substr(i, 2), 16) + 255) / 2).toString(16).padStart(2, '0')).join('');
   if (lv >= 3) { AU.sfx('dropRise'); await sleep(200); }
   if (myth) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: rr});
   if (window.__fast) return;
   const wrap = $('#view-wrap'), W = wrap.clientWidth, H = wrap.clientHeight;
   const c = document.createElement('canvas'); c.className = 'drop-glow';
-  const S = 3, size = 40; c.width = c.height = size; c.style.width = c.style.height = size * S + 'px';
+  const S = 3, size = 56; c.width = c.height = size; c.style.width = c.style.height = size * S + 'px';
   c.style.left = (W / 2 - size * S / 2) + 'px'; c.style.top = (H * 0.62 - size * S / 2) + 'px';
   wrap.appendChild(c);
   if (myth) { wrap.classList.add('myth-glow'); const v = wrap; v.style.setProperty('--shk', '6px'); v.classList.remove('shake'); void v.offsetWidth; v.classList.add('shake'); }
@@ -620,7 +624,7 @@ async function dropGlow(d) {
       const disc = (r, col) => { g.fillStyle = col; for (let y = -r; y <= r; y++) { const w = Math.floor(Math.sqrt(r * r - y * y)); g.fillRect(cx - w, cy + y, w * 2 + 1, 1); } };
       const r0 = Math.max(1, Math.round(R * k));
       if (res) disc(r0 + ring + 2, '#5fe0c8');
-      disc(r0 + ring, pal); if (ring > 2) { g.globalAlpha = 0.6; disc(r0 + Math.ceil(ring / 2), pal); g.globalAlpha = 1; }
+      disc(r0 + ring, pal); disc(r0 + Math.ceil(ring / 2), mid);   // 三層實色：稀有度色外環／淺色環／白核
       disc(Math.max(1, r0 - 1), '#ffffff');
       g.fillStyle = pal;
       for (let i = 0; i < parts; i++) { const a = i / parts * Math.PI * 2 + t * 4, rd = r0 + ring + 3 + (i % 2) * 2; g.fillRect(Math.round(cx + Math.cos(a) * rd), Math.round(cy + Math.sin(a) * rd), 1, 1); }
@@ -948,13 +952,13 @@ function nextBoss(f) {
 const SKULL = on => `<svg class="skull${on ? ' on' : ''}" viewBox="0 0 8 8" width="8" height="8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M2 0h4v1H2zM1 1h6v1H1zM0 2h8v3H0zM1 5h6v1H1zM2 6h1v2H2zM5 6h1v2H5zM3 7h2v1H3z"/><path fill="#140c18" d="M1 3h2v1H1zM5 3h2v1H5zM3 5h2v1H3z"/></svg>`;
 function bossDots() {
   const pos = (G.floor - 1) % 5, boss = G.floor % 5 === 0, lit = boss ? 4 : pos + 1;
-  return `<span class="bdots" aria-label="離頭目還有 ${boss ? 0 : 5 - G.floor % 5} 層">${[0, 1, 2, 3].map(i => `<i class="${i < lit ? 'on' : ''}"></i>`).join('')}${SKULL(boss)}</span>`;
+  return `<span class="bdots" aria-label="${boss ? '頭目就在這一層' : `離頭目還有 ${5 - G.floor % 5} 層`}">${[0, 1, 2, 3].map(i => `<i class="${i < lit ? 'on' : ''}"></i>`).join('')}${SKULL(boss)}</span>`;
 }
 // 預告樣式：遇過＝原圖壓暗＋名字；沒遇過＝剪影＋「？？？」；古堡以後＝「？」
 function monPreview(m, px, named = true) {
   if (!m) return `<span class="mpv"><b class="bq" style="width:${px}px;height:${px}px">？</b>${named ? '<small>？</small>' : ''}</span>`;
   const k = 'mon:' + m.name, seen = codexHas('mon', m.name);
-  return `<span class="mpv">${preview(seen, k, fitScale(k, px))}${named ? `<small>${seen ? m.name : '？？？'}</small>` : ''}</span>`;
+  return `<span class="mpv"><span class="mpv-s">${preview(seen, k, fitScale(k, px))}</span>${named ? `<small>${seen ? m.name : '？？？'}</small>` : ''}</span>`;
 }
 async function floorClear() {
   const passed = G.floor;
@@ -964,7 +968,7 @@ async function floorClear() {
   const h = healPct(0.3);
   G.merchantStep = G.floor % 3 === 0 ? ri(0, STEPS_PER_FLOOR - 2) : -1;
   saveBest();
-  const parts = [`<p>通過地下 ${passed} 層，回復 ${h.healed} 生命。</p>`];
+  const parts = [`<p>通過地下 ${passed} 層${h.healed > 0 ? `，回復 ${h.healed} 生命` : ''}。</p>`];
   const unlockAt = {[SKILL_UNLOCK[1] + 1]: 1, [SKILL_UNLOCK[2] + 1]: 2};
   if (unlockAt[G.floor] != null) {
     const sk = SKILLS[G.cls][unlockAt[G.floor]];
@@ -975,7 +979,7 @@ async function floorClear() {
     const r = regionIdx(G.floor);
     parts.push(`<p class="region">進入新地區：<b>${REGIONS[r].name}</b>${G.floor === 51 ? '<br><span>無限地城開始了，怪物會越來越強。</span>' : ''}</p>`);
     const mons = MONS.filter(m => m.region === REGIONS[r].name && m.rank === '基本').slice(0, 3);
-    parts.push(`<div class="bn-row">${mons.map(m => monPreview(m, 32, false)).join('')}<span class="bn-boss">${monPreview(nextBoss(G.floor), 48)}</span></div>`);
+    parts.push(`<div class="bn-row">${mons.map(m => monPreview(m, 40, false)).join('')}<span class="bn-boss">${monPreview(nextBoss(G.floor), 48)}</span></div>`);
     pv = true;
   } else if (passed % 5 === 0) {
     parts.push(`<div class="bn-next"><span>下一個頭目</span>${monPreview(nextBoss(G.floor), 48)}</div>`);
@@ -1128,7 +1132,7 @@ async function finishLoot(items, gear, win) {
 // 與目前裝備的數值差（▲ 綠、▼ 紅）
 // 非本職裝備的提示
 function offTag(type, it) {
-  if (type === 'weapon' && it.cls !== G.cls) return '<span class="tag warn">非本職：技能效果 ×0.75</span>';
+  if (type === 'weapon' && it.cls !== G.cls) return '<span class="tag warn">非本職：技能變弱</span>';
   if (type === 'acc' && ACCS[it.idx].class_id !== G.cls) return `<span class="tag warn">${offAccWarn(it)}</span>`;
   return '';
 }
@@ -1143,18 +1147,18 @@ function deltaHtml(type, it, base, slot) {
   const sa = statsIfEquip(type, it, slot), sb = statsIfEquip(type, base || null, slot);
   const a = Object.fromEntries(keys0.map(k => [k, sa[k]])), b = Object.fromEntries(keys0.map(k => [k, sb[k]]));
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => Math.round(((a[k] || 0) - (b[k] || 0)) * 10));
-  return keys.length ? `<p class="delta">${keys.map(k => { const v = (a[k] || 0) - (b[k] || 0); return `<span class="${v > 0 ? 'up' : 'down'}">${STAT_NAMES[k] || k} ${v > 0 ? '▲+' : '▼'}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}</span>`; }).join('')}</p>` : '<p class="delta">數值與目前相同</p>';
+  return keys.length ? `<p class="delta">${keys.map(k => { const v = (a[k] || 0) - (b[k] || 0); return `<span class="${v > 0 ? 'up' : 'down'}">${STAT_NAMES[k] || k} ${v > 0 ? '▲+' : '▼'}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}</span>`; }).join('')}</p>` : '';
 }
-function cmpCard(title, type, it, base, slot) {
+function cmpCard(title, type, it, base, slot, rk) {
   if (!it) return `<div class="cmp-card empty"><div class="cmp-title">${title}</div><p>（無）</p></div>`;
   const r = rarityOf(type, it);
   let extra = '';
-  if (type === 'weapon') { const own = it.cls === G.cls; extra = `<p class="tag ${own ? 'good' : 'warn'}">${CHAR[it.cls].weapon_type}${own ? '・本職' : '・非本職（技能效果 ×0.75）'}</p>${mythicLine(it)}`; }
-  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : `（${offAccWarn(it)}）`}</p><p class="affix">${a.affix}</p>`; }
+  if (type === 'weapon') { const own = it.cls === G.cls; extra = `<p class="tag ${own ? 'good' : 'warn'}">${CHAR[it.cls].weapon_type}${own ? '・本職' : '・非本職：技能變弱'}</p>${mythicLine(it)}`; }
+  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : `（${offAccWarn(it)}）`}</p><p class="affix">${ACC_BRIEF[it.idx] || ''}</p>`; }
   if (type === 'armor') extra = `<p class="tag">${ARMOR[it.set][0].set_name}・${ARMOR[it.set][0].type}</p>`;
   const delta = base !== undefined && title !== '目前' ? deltaHtml(type, it, base, slot) : '';
-  return `<div class="cmp-card"><div class="cmp-title">${title}</div><div class="cmp-head">${gearIco(type, it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${type === 'acc' ? '飾品' : `第 ${it.tier} 階`}</small></div></div>
-    <p class="sline">${statLine(equipStats(type, it))}</p>${delta}${extra}${type === 'acc' && title !== '目前' && !accList().includes(it) ? resLine(it) : ''}</div>`;
+  return `<div class="cmp-card"><div class="cmp-title">${title}</div><div class="cmp-head">${gearIco(type, it, 2, rk)}<div><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${type === 'acc' ? '飾品' : `第 ${it.tier} 階`}</small></div></div>
+    ${delta || `<p class="sline">${statLine(equipStats(type, it))}</p>`}${extra}${type === 'acc' && title !== '目前' && !accList().includes(it) ? resLine(it) : ''}</div>`;
 }
 const curEquip = (type, it) => type === 'weapon' ? G.weapon : type === 'armor' ? G.armor : it ? (accTarget(it) ? G[accTarget(it)] : null) : G.acc;
 
@@ -1190,24 +1194,26 @@ function accVerdict(it) {
 }
 // 兩格都滿時的飾品畫面：上方是新的那件（唯一金框），下方兩個飾品欄各一列，按鈕貼在作用的那一列右邊
 // 非本職飾品的警告：鷹眼單片鏡、氣功念珠的詞條只有本職會改防禦，非本職整段無效
-function offAccWarn(it) { return ACC_GUARD_OWN.includes(ACCS[it.idx].name) ? '非本職：這件的詞條無效' : '非本職：詞條效果 ×0.75，跟技能有關的部分無效'; }
-function accLine(it) {
+function offAccWarn(it) { return ACC_GUARD_OWN.includes(ACCS[it.idx].name) ? '非本職：這件的效果不會發揮' : '非本職：效果變弱'; }
+function accLine(it, noStat) {
   const a = ACCS[it.idx], own = a.class_id === G.cls, r = rarityOf('acc', it);
   return `<div class="cmp-head">${gearIco('acc', it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName('acc', it)}</b><small>${a.class_name}・${a.style}</small></div></div>
-    <p class="sline">${statLine(equipStats('acc', it))}</p>${own ? '' : `<p class="tag warn">${offAccWarn(it)}</p>`}<p class="affix">${a.affix}</p>`;
+    ${noStat ? '' : `<p class="sline">${statLine(equipStats('acc', it))}</p>`}${own ? '' : `<p class="tag warn">${offAccWarn(it)}</p>`}<p class="affix">${ACC_BRIEF[it.idx] || ''}</p>`;
 }
 function accSlotRow(k, it, acts) {
   const other = G[k === 'acc' ? 'acc2' : 'acc'], c = accClash(it, other);
+  const rp = resPartner(it.idx), keep = rp && rp.slot === k;   // 這格和新的那件會起反應：留著它才湊得起來
   const delta = deltaHtml('acc', it, G[k], k).replace('<p class="delta">', '<p class="delta"><span class="dl">換掉後</span>');
-  return `<div class="acc-slot"><div class="acc-info"><div class="acc-lab">${k === 'acc' ? '第一格' : '第二格'}</div>${accLine(G[k])}${delta}
+  return `<div class="acc-slot"><div class="acc-info"><div class="acc-lab">${k === 'acc' ? '第一格' : '第二格'}${keep ? chainIco(!codexHas('res', rp.r.id)) : ''}</div>${accLine(G[k], !!delta)}${delta}
+    ${keep ? '<p class="tag warn keep-warn" hidden>換掉它就湊不起來了</p>' : ''}
     ${isGuardAcc(G[k]) && !isGuardAcc(it) ? '<p class="tag warn">換掉後，防禦變回一般防禦</p>' : ''}
     ${c ? `<p class="tag warn">換上後和「${equipName('acc', other)}」一起帶，「${equipName('acc', c[0])}」不會發揮</p>` : ''}
     ${resActive().filter(r => (r.a === ACCS[G[k].idx].name || r.b === ACCS[G[k].idx].name) && ACCS[it.idx].name !== ACCS[G[k].idx].name).map(r => `<p class="tag warn">換掉後，共鳴「${r.name}」會消失</p>`).join('')}</div>
-    <div class="acc-btns">${acts.map(([label, v, sub, cls]) => `<button class="btn acc-act ${cls || ''}" data-v="${v}">${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>`;
+    <div class="acc-btns">${acts.map(([label, v, sub, cls]) => `<button class="btn acc-act ${cls || ''}" data-v="${v}"${keep && v === k ? ' data-warn' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>`;
 }
 // 熔煉進這件後主數值的變化，例如「防禦 +1」
-function smeltGain(k) {
-  const c = G[k], m = ACCS[c.idx].main_stat, v = accStats({...c, roll: smeltRoll('acc', c)})[m] - accStats(c)[m];
+function smeltGain(k, nw) {
+  const c = G[k], m = ACCS[c.idx].main_stat, r1 = smeltRoll('acc', c), r = nw && nw.hot ? smeltRoll('acc', {...c, roll: r1}) : r1, v = accStats({...c, roll: r})[m] - accStats(c)[m];
   return `${STAT_NAMES[m]} +${fmtPct(v)}${m === 'crit' || m === 'eva' ? '%' : ''}`;
 }
 // mode：{head, title, price, smelt（可以熔煉）, no（「不要」按鈕的字）}；回傳 'acc'、'acc2'、'smelt:acc'、'smelt:acc2' 或 'no'
@@ -1215,7 +1221,7 @@ async function accSlotModal(it, mode) {
   const fs = mode.smelt && ACC_SLOTS.some(k => canSmelt('acc', k)) && !hintSeen('m-smelt');
   const rows = ACC_SLOTS.map(k => {
     const acts = [[mode.price ? `付 ${mode.price} 換上` : '換上新的', k, `舊的換成 ${sellValue('acc', G[k])} 金幣`]];
-    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉<br>${smeltGain(k)}`, 'smelt' + (fs ? ' glow' : '')]);
+    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉<br>${smeltGain(k, it)}`, 'smelt' + (fs ? ' glow' : '')]);
     return accSlotRow(k, it, acts);
   }).join('');
   const hint = fs ? modalHint('m-smelt', '熔煉：把新的吃掉，讓身上這件變強') : mode.hint ? modalHint(mode.hint, '挑一件換掉，或熔煉進其中一件') : '';
@@ -1226,7 +1232,9 @@ async function accSlotModal(it, mode) {
   return p;
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('.acc-act'); if (b && modalResolve && !modalLocked()) { AU.sfx('tap'); modalResolve(b.dataset.v); }
+  const b = e.target.closest('.acc-act'); if (!b || !modalResolve || modalLocked()) return;
+  if (b.hasAttribute('data-warn')) { const w = b.closest('.acc-slot').querySelector('.keep-warn'); if (w && w.hidden) { w.hidden = false; AU.sfx('tap'); return; } }   // 第一次點：先出黃字，再點一次才換
+  AU.sfx('tap'); modalResolve(b.dataset.v);
 });
 // 兩格都滿時問要換掉哪一件；回傳欄位，或 null（不要）
 async function askAccSlot(it, head, price, no = '不要') {
@@ -1242,17 +1250,21 @@ async function takeDrop(d, head = '') {
   if (d.type === 'acc' && !accTarget(d.item)) { await takeAccChoose(d, head); return; }
   const slot = d.type === 'acc' ? accTarget(d.item) : null;
   const cur = curEquip(d.type, d.item);
-  const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null);
-  const sv = sellValue(d.type, d.item), vd = verdictOf(d.type, d.item), smeltOk = canSmelt(d.type, slot);
+  const sv = sellValue(d.type, d.item), smeltOk = canSmelt(d.type, slot);
+  let vd = verdictOf(d.type, d.item);
+  const same = cur && !deltaHtml(d.type, d.item, cur, slot);   // 數值完全相同：一樣強，熔煉最划算
+  if (same) vd = {k: 'same', text: '一樣強'};
+  let after = 0; if (smeltOk) { const r1 = smeltRoll(d.type, cur); after = notchOf(d.item.hot ? smeltRoll(d.type, {...cur, roll: r1}) : r1); }
+  const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null, slot, smeltOk ? (it === d.item ? {faint: 1} : {pre: after}) : null);
   const firstSmelt = smeltOk && !hintSeen('m-smelt');
   const alt = smeltOk ? ['熔煉', 'smelt'] : [`換成金幣 ${sv}`, 'sell'];
   const hint = firstSmelt ? modalHint('m-smelt', '熔煉：把新的吃掉，讓身上這件變強') : cur ? modalHint('m-drop', '綠色▲是變強，紅色▼是變弱') : '';
   const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>${hint}
     <p class="verdict v-${vd.k}">${vd.text}</p>
     <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div></div>`,
-    [['裝備', 'equip', vd.k === 'down' ? '' : 'primary'], [alt[0], alt[1], (vd.k === 'down' ? 'primary' : '') + (firstSmelt ? ' glow' : '')]], 'wide');
+    [['裝備', 'equip', vd.k === 'down' || (same && smeltOk) ? '' : 'primary'], [alt[0], alt[1], (vd.k === 'down' || (same && smeltOk) ? 'primary' : '') + (same && smeltOk ? ' gold' : '') + (firstSmelt ? ' glow' : '')]], 'wide');
   if (v === 'equip') equipNew(d.type, d.item, slot);
-  else if (v === 'smelt') { const before = {...cur}; withMaxHpChange(() => smelt(d.type, slot)); await smeltFx(d.type, d.item, before, G[slot || d.type], 'h'); }
+  else if (v === 'smelt') { const before = {...cur}; withMaxHpChange(() => smelt(d.type, slot, d.item)); await smeltFx(d.type, d.item, before, G[slot || d.type], 'h'); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
   refreshHud();
 }
@@ -1261,14 +1273,14 @@ async function takeAccChoose(d, head) {
   const sv = sellValue('acc', d.item);
   const v = await accSlotModal(d.item, {head, title: '掉落了飾品：要換掉哪一件？', smelt: true, no: `不要（換成 ${sv} 金幣）`, hint: 'm-accfull'});
   if (v === 'acc' || v === 'acc2') equipNew('acc', d.item, v);
-  else if (v && v.startsWith('smelt:')) { const sm = v.slice(6), before = {...G[sm]}; withMaxHpChange(() => smelt('acc', sm)); await smeltFx('acc', d.item, before, G[sm], 'v'); }
+  else if (v && v.startsWith('smelt:')) { const sm = v.slice(6), before = {...G[sm]}; withMaxHpChange(() => smelt('acc', sm, d.item)); await smeltFx('acc', d.item, before, G[sm], 'v'); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
   refreshHud();
 }
 // 熔煉動畫：新裝備縮成光點沿弧線飛進舊裝備，舊圖示白閃一下、刻痕亮起；點一下跳過
 async function smeltFx(type, nw, before, after, dir) {
   const n0 = notchOf(before.roll), n1 = notchOf(after.roll), full = n1 >= 9;
-  AU.sfx('smelt', {notch: n1, full});
+  AU.sfx('smelt', {notch: n1, full, two: !!(nw && nw.hot) && n1 - n0 >= 2});
   if (window.__fast || !document.createElement) { toast(`熔煉完成，${equipName(type, after)}變強了`); return; }
   const el = document.createElement('div'); el.className = 'smelt-fx ' + dir;
   el.innerHTML = `<div class="sf-box"><div class="sf-old">${gearIco(type, before, 3)}</div><div class="sf-new">${equipIcon(type, nw, 2)}</div></div><p>${esc(equipName(type, after))}變強了</p>`;
@@ -1278,7 +1290,7 @@ async function smeltFx(type, nw, before, after, dir) {
   await wait(40); el.classList.add('go');
   await wait(330);
   const old = el.querySelector('.sf-old'); old.innerHTML = gearIco(type, after, 3);
-  [...old.querySelectorAll('.ruler i')].forEach((x, i) => { if (i >= n0 && i < n1) x.classList.add('pop'); });
+  [...old.querySelectorAll('.ruler i')].forEach((x, i) => { if (i >= n0 && i < n1) x.classList.add('pop'); if (nw && nw.hot && i >= n0 && i < n1) x.classList.add('spk'); });
   el.classList.add('hit');
   await wait(full ? 1000 : 700);
   el.remove();
@@ -1287,8 +1299,8 @@ async function smeltFx(type, nw, before, after, dir) {
 const HL_RANK = {myth: 4, res: 3, legend: 2, boss: 1};
 function noteHl(k, icon, text) { if (!G) return; if (!G.hl || HL_RANK[k] >= HL_RANK[G.hl.k]) G.hl = {k, icon, text}; }
 function noteGear(type, item) {
-  if (type === 'weapon' && (item.tier === 20 || item.myth)) noteHl('myth', 'wstrip:' + item.cls + '#' + (item.tier - 1), `拿到神話武器「${equipName(type, item)}」`);
-  else if (rarityOf(type, item) === '傳說') noteHl('legend', type === 'weapon' ? 'wstrip:' + item.cls + '#' + (item.tier - 1) : type === 'acc' ? 'misc:acc' + item.idx : 'misc:armor_' + item.set, `拿到傳說「${equipName(type, item)}」`);
+  if (type === 'weapon' && (item.tier === 20 || item.myth)) noteHl('myth', 'wstrip:' + item.cls + '#' + (item.tier - 1), `拿到「${equipName(type, item)}」`);
+  else if (rarityOf(type, item) === '傳說') noteHl('legend', type === 'weapon' ? 'wstrip:' + item.cls + '#' + (item.tier - 1) : type === 'acc' ? 'misc:acc' + item.idx : 'misc:armor_' + item.set, `拿到「${equipName(type, item)}」`);
 }
 function equipNew(type, item, slot) {
   noteGear(type, item);
@@ -1310,6 +1322,7 @@ function rerollBoss(d) {
   const w = newWeapon(G.cls, dropTier('boss')), a = pickAcc(), b = pickAcc();
   const opts = [{type: 'weapon', item: w}, {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}];
   G.heatOn = false;
+  if (d.heat) opts.forEach(o => { o.item.hot = 1; });
   if (d.bump) opts.forEach(o => { if (o.item.tier) o.item.tier = Math.min(20, o.item.tier + 1); });
   d.seen = [...shown]; d.options = opts; d.rerolled = true;
 }
@@ -1328,13 +1341,13 @@ async function takeBossDrop(d, head) {
     if (rr >= 5 || d.options.some(o => o.item && o.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
   const opened = !G.slot2 && G.floor >= 5;
   if (opened) { G.slot2 = true; setTimeout(() => AU.sfx('unlock'), 700); RES_AFTER = Date.now() + 1600; }   // 打倒第 5 層頭目：開放第二個飾品欄
-  const hint = modalHint('m-boss', '三件挑一件；不滿意可以交出這場的金幣，重抽一次');
+  const hint = modalHint('m-boss', '不滿意，可以交出這場打到的金幣重抽一次');
   let flip = false;
   while (true) {
     const cards = d.options.map((o, k) => pickCard(k, o.type, o.item, verdictOf(o.type, o.item))).join('');
     const canRe = !d.rerolled && d.gold > 0 && G.gold >= d.gold;
-    const rb = d.gold > 0 ? `<button class="btn small reroll" data-reroll ${canRe ? '' : 'disabled'}>${d.rerolled ? '已重抽' : '↻ 交出金幣重抽'}</button>` : '';
-    const v = await pickModal(`<div class="cmp${flip ? ' flip' : ''}">${head ? `<p class="win-line">${head}</p>` : ''}${opened ? '<p class="slot-open">第二個飾品欄開放了！之後可以同時帶兩件飾品，兩件一起生效。</p>' : ''}<h3>頭目的寶物</h3>${hint}<p class="desc small pick-head"><span>三件選一件帶走</span>${rb}</p>
+    const rb = d.gold > 0 ? `<button class="btn small reroll" data-reroll ${canRe ? '' : 'disabled'}>${d.rerolled ? '已重抽' : '↻ 重抽 <i class="coin"></i>'}</button>` : '';
+    const v = await pickModal(`<div class="cmp${flip ? ' flip' : ''}">${head ? `<p class="win-line">${head}</p>` : ''}${opened ? '<p class="slot-open">第二個飾品欄開放了！之後可以同時帶兩件飾品，兩件一起生效。</p>' : ''}<h3 class="pick-head"><span>頭目的寶物</span>${rb}</h3>${hint}
       <div class="pick-list">${cards}</div></div>`, '拿走');
     flip = false;
     if (v === 'reroll') {
@@ -1380,7 +1393,7 @@ async function merchant() {
       goods.push({...it, price: Math.round(t * 12 * F * disc)});
     }
     { const own = chance(0.5); const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i));
-      const gift = resGift(); goods.push({type: 'acc', item: {idx: gift != null ? gift : pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc)}); }   // 夥伴優先
+      const gift = resGift([], false); goods.push({type: 'acc', item: {idx: gift != null ? gift : pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc), gift: gift != null}); }   // 夥伴優先
     for (let i = 0; i < 3; i++) { const id = rollItemId('normal').replace(/^(生命|力量|守護|迅捷|慧眼|幻影)之種$/, '中藥水').replace('女神之種', '大藥水'); goods.push({type: 'item', item: id, price: priceOf(id)}); }
     { const r = rnd(); const id = r < 0.05 ? '女神之種' : r < 0.3 ? SEED_NAMES[pick(['hp', 'atk', 'def', 'spd', 'crit', 'eva'])] : r < 0.7 ? rollSpecial('珍品') : pick(['小藥水', '中藥水']); goods.push({type: 'item', item: id, price: priceOf(id)}); }
     return goods;
@@ -1402,7 +1415,7 @@ async function merchant() {
       else {
         const a = g.type === 'acc' ? ACCS[g.item.idx] : null;
         const head = a ? `${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職）'}` : g.type === 'weapon' ? `第 ${g.item.tier} 階・${CHAR[g.item.cls].weapon_type}${g.item.cls === G.cls ? '・本職' : '・非本職'}` : `第 ${g.item.tier} 階・防具`;
-        sub = `<small>${head}</small>${a ? `<small class="affix">${a.affix}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a ? resLine(g.item).replace('<p class="res-line">', '<small class="res-line">').replace('</p>', '</small>') : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
+        sub = `<small>${head}</small>${a ? `<small class="affix">${ACC_BRIEF[g.item.idx] || ''}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a ? resLine(g.item).replace(/<p class="res-line( q)?">/, '<small class="res-line$1">').replace('</p>', '</small>') : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
       }
       const poor = G.gold + (g.type === 'acc' && !accTarget(g.item) ? Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) : 0) < g.price;
       return `<button class="shop-item${poor ? ' poor' : ''}${g.fixed ? ' fixed' : ''}" data-i="${i}" ${g.sold ? 'disabled' : ''}>${g.type === 'item' ? spr(itemIcon(g.item), 2) : gearIco(g.type, g.item, 2)}
@@ -1445,7 +1458,7 @@ async function merchant() {
     // 裝備：先跟目前的比較，再決定要不要買
     let slot = g.type === 'acc' ? accTarget(g.item) : null;
     if (g.type === 'acc' && !slot) { if (G.gold + Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; } slot = await askAccSlot(g.item, `買下飾品：要換掉哪一件？`, g.price); if (!slot) continue;
-      const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy');
+      const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy'); if (g.gift) (G.resGift || (G.resGift = [])).push(g.item.idx);
       withMaxHpChange(() => { G[slot] = g.item; }); toast(`換上${equipName('acc', g.item)}，舊飾品換成 ${back} 金幣`); continue; }
     const cur = g.type === 'acc' ? G[slot] : curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;
     const pick2 = await modal(`<div class="cmp"><h3>${{weapon: '武器', armor: '防具', acc: '飾品'}[g.type]}・${g.price} 金幣</h3>
@@ -1453,7 +1466,7 @@ async function merchant() {
       <p class="desc">${cur ? `買下後，舊裝備自動換成 ${back} 金幣。` : ''}持有 ${G.gold} 金幣${enough ? '' : '，不夠買（可以到「出售」賣掉用不到的道具）'}</p></div>`,
       enough ? [[`買下並裝備（${g.price}）`, 'buy', 'primary'], ['返回', 'back']] : [['返回', 'back', 'primary']], 'wide', {cancel: 'back'});
     if (pick2 !== 'buy') continue;
-    G.gold += back - g.price; g.sold = true; AU.sfx('buy');
+    G.gold += back - g.price; g.sold = true; AU.sfx('buy'); if (g.gift) (G.resGift || (G.resGift = [])).push(g.item.idx);   // 暗商：買下才算送過
     withMaxHpChange(() => { G[g.type === 'acc' ? slot : g.type] = g.item; });
     toast(`換上${equipName(g.type, g.item)}`);
   }
@@ -1552,9 +1565,9 @@ async function gameOver(mon) {
   const span = Math.max(1, end - 1), at = Math.min(1, (f - 1) / span), bAt = Math.min(1, (best - 1) / span);
   const endMon = end <= 50 ? MONS.filter(m => m.region === REGIONS[regionIdx(end)].name && m.rank === '頭目')[0] : null;
   const prog = `<div class="ov-prog" style="--at:${at}"><div class="ov-track"><i class="ov-fill"></i></div>
-    <span class="ov-me" style="left:${at * 100}%"><b>${f}</b></span>
-    <span class="ov-flag" style="left:${bAt * 100}%" title="${esc(cname)}最佳">⚑ ${best}${best > end ? ' →' : ''}</span>
-    <span class="ov-end">${monPreview(endMon, 32, false)}</span></div>`;
+    <span class="ov-me${rb.newCls ? ' rec' : ''}" style="left:${at * 100}%"><b>${f}</b></span>
+    ${rb.newCls ? '' : `<span class="ov-flag" style="left:${bAt * 100}%" title="${esc(cname)}最佳">⚑ ${best}${best > end ? ' →' : ''}</span>`}
+    <span class="ov-end">${monPreview(endMon, 32, false)}<small>${end}</small></span></div>`;
   // 高光＋新點亮
   const lit = (G.newLit || []).slice(0, 5), more = (G.newLit || []).length > 5;
   const hl = G.hl ? `<span class="ov-hl">${G.hl.k === 'res' ? chainIco() : iconOf(G.hl.icon, fitScale(G.hl.icon.split('#')[0], 20))}<span>${esc(G.hl.text)}</span></span>` : '';
@@ -1564,7 +1577,7 @@ async function gameOver(mon) {
     ${rb.newCls ? '<p class="new-rec">新紀錄</p>' : ''}${prog}${row}</div>`,
     [['同職業再來', 'again', 'primary'], ['換職業', 'cls'], ['回到標題', 'title']], 'center choice over-v');
   { const p = $('#modal-body .ov-prog'); if (p) p.onclick = () => p.classList.add('done'); }
-  if (lit.length) setTimeout(() => AU.sfx('ding'), 700);
+  if (lit.length) setTimeout(() => AU.sfx('ding'), 1200);
   const v = await done;
   G = null; B = null; scene.mon = null;
   if (v === 'again') { show('scr-game'); await startRun(cls, daily); return; }
@@ -1719,7 +1732,7 @@ async function continueRun() {
 let CODEX = null;
 function codexData() {
   if (!CODEX) { try { CODEX = JSON.parse(localStorage.getItem('em-codex') || '{}') || {}; } catch (e) { CODEX = {}; } }
-  for (const k of ['mon', 'ev', 'acc', 'myth', 'res']) CODEX[k] = CODEX[k] || {};
+  for (const k of ['mon', 'ev', 'acc', 'myth', 'res', 'resq']) CODEX[k] = CODEX[k] || {};   // resq：在卡片上看過「？」的共鳴（記下看到的那件）
   return CODEX;
 }
 function codexHas(cat, key) { return !!codexData()[cat][key]; }
@@ -1755,8 +1768,8 @@ function silhouette(key, scale = 1, frame = 0) {
       for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) {
         const i = Y * w + X, o = i * 4;
         if (!keep[i]) { px[o + 3] = 0; continue; }
-        const edge = !(at(X + 1, Y, keep) && at(X - 1, Y, keep) && at(X, Y + 1, keep) && at(X, Y - 1, keep));
-        const col = edge ? [0xa0, 0x85, 0x50] : [0x2e, 0x26, 0x40];
+        const edge = !(at(X + 1, Y, keep) && at(X - 1, Y, keep) && at(X, Y + 1, keep) && at(X, Y - 1, keep) && at(X + 2, Y, keep) && at(X - 2, Y, keep) && at(X, Y + 2, keep) && at(X, Y - 2, keep));   // 外框 2 格
+        const col = edge ? [0xb0, 0x92, 0x58] : [0x4b, 0x3f, 0x63];
         px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255;
       }
       g.putImageData(d, 0, 0); SIL[id] = c.toDataURL();
@@ -1769,10 +1782,11 @@ function silhouette(key, scale = 1, frame = 0) {
 function preview(seen, key, scale = 1, frame = 0) { return seen ? spr(key, scale, frame, 'dim25') : silhouette(key, scale, frame); }
 const fitScale = (key, px) => { const a = DATA.atlas[key]; return a ? px / Math.max(key.startsWith('wstrip:') ? 32 : a[2], a[3]) : 1; };
 // 9×9 青綠鍊環（共鳴）；q＝中間換成「？」
-function chainIco(q) {
-  return `<svg class="chain" viewBox="0 0 9 9" width="18" height="18" shape-rendering="crispEdges" aria-hidden="true">${q
-    ? '<path fill="#5fe0c8" d="M2 1h5v1H2zM1 2h1v2H1zM7 2h1v2H7zM5 4h2v1H5zM4 5h1v1H4zM4 7h1v1H4z"/>'
-    : '<path fill="#5fe0c8" d="M1 2h3v1H1zM0 3h1v3H0zM1 6h3v1H1zM4 3h1v1H4zM3 4h3v1H3zM5 2h3v1H5zM8 3h1v3H8zM5 6h3v1H5zM4 5h1v1H4z"/>'}</svg>`;
+// 鍊環：兩個斜扣的橢圓環（11×7），左環在第一個交叉壓在上面；「？」版右環換成問號
+function chainIco(q, gray) {
+  return `<svg class="chain" viewBox="0 0 11 7" width="22" height="14" shape-rendering="crispEdges" aria-hidden="true">${(q
+    ? '<path fill="#5fe0c8" d="M0 1h1v1h-1zM0 2h1v1h-1zM0 3h1v1h-1zM1 0h1v1h-1zM1 4h1v1h-1zM2 0h1v1h-1zM2 4h1v1h-1zM3 0h1v1h-1zM3 4h1v1h-1zM4 0h1v1h-1zM4 4h1v1h-1zM5 1h1v1h-1zM5 2h1v1h-1zM5 3h1v1h-1z"/><path fill="#8a7aa0" d="M6 1h1v1h-1zM7 0h1v1h-1zM8 0h1v1h-1zM8 4h1v1h-1zM8 6h1v1h-1zM9 0h1v1h-1zM9 3h1v1h-1zM10 1h1v1h-1zM10 2h1v1h-1z"/>'
+    : '<path fill="#5fe0c8" d="M0 1h1v1h-1zM0 2h1v1h-1zM0 3h1v1h-1zM1 0h1v1h-1zM1 4h1v1h-1zM2 0h1v1h-1zM2 4h1v1h-1zM3 0h1v1h-1zM3 4h1v1h-1zM4 0h1v1h-1zM5 1h1v1h-1zM5 2h1v1h-1zM5 3h1v1h-1z"/><path fill="#3fb09c" d="M4 3h1v1h-1zM4 4h1v1h-1zM4 5h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM7 2h1v1h-1zM7 6h1v1h-1zM8 2h1v1h-1zM8 6h1v1h-1zM9 2h1v1h-1zM9 6h1v1h-1zM10 3h1v1h-1zM10 4h1v1h-1zM10 5h1v1h-1z"/>').replace(/fill="#[0-9a-f]+"/g, m => gray ? 'fill="#4a4058"' : m)}</svg>`;
 }
 const accIdx = name => ACCS.findIndex(a => a.name === name);
 const CODEX_TABS = [['mon', '怪物'], ['ev', '事件'], ['acc', '飾品'], ['myth', '神話'], ['res', '共鳴']];
@@ -1797,7 +1811,10 @@ function codexBody(tab) {
     items = RESONANCES.map(r => c.res[r.id]);
     body = `<ul class="cx-res">${RESONANCES.map(r => c.res[r.id]
       ? `<li><span class="cx-pair">${spr('misc:acc' + accIdx(r.a), 1)}${chainIco()}${spr('misc:acc' + accIdx(r.b), 1)}</span><span><b>${r.name}</b><small>${r.a}＋${r.b}${r.cls ? `・只有${CHAR[r.cls].class_name}` : ''}</small><small>${r.text}</small></span></li>`
-      : `<li class="off"><span class="cx-pair cx-q">？${chainIco(true)}？</span><span><b>？？？</b></span></li>`).join('')}</ul>`;
+      : c.resq[r.id] != null
+      ? `<li class="off"><span class="cx-pair cx-q">${spr('misc:acc' + c.resq[r.id], 1)}${chainIco(true, true)}？</span><span><b>？？？</b></span></li>`
+      : `<li class="off"><span class="cx-pair cx-q">？${chainIco(true, true)}？</span><span><b>？？？</b></span></li>`).join('')}</ul>`;
+    return `<div class="cx-bar seg">${RESONANCES.map(r => `<i class="${c.res[r.id] ? 'on' : ''}"></i>`).join('')}</div>${body}`;   // 15 小段，發現的亮青綠
   }
   const pct = items.length ? items.filter(Boolean).length / items.length : 0;
   return `<div class="cx-bar"><i style="width:${(pct * 100).toFixed(1)}%"></i></div>${body}`;
