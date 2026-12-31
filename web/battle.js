@@ -99,6 +99,9 @@ function comboBreak() {
   P.combo = mythic('monk') ? Math.floor(P.combo / 2) : 0;
 }
 // 世界樹、終焉等的回復
+// 完美防禦或打斷成功時回一點生命（所有職業）；量由測試決定
+const COUNTER_HEAL = 0.06;
+function counterHeal(P) { if (P.hp > 0) healUnit(P, P.maxHp * COUNTER_HEAL, {quiet: true}); }
 function mythicHeal(P, why) { if (mythic('ranger')) { UI.log(`世界樹的祝福（${why}）`); healUnit(P, P.maxHp * 0.1); } }
 
 // 疲勞：同一場戰鬥從第 13 個行動起，雙方造成的傷害每個行動再 +15%
@@ -280,7 +283,7 @@ async function dealRaw(u, d, label, cls) {
   if (u.isP) d = applyTakenMods(u, d);
   u.hp = Math.max(0, u.hp - Math.round(d));
   if (u.isP && d > 0 && B) B.cause = label;
-  UI.float(u, Math.round(d), cls || 'dmg'); UI.log(`${u.name}受到${label} ${Math.round(d)} 傷害`);
+  UI.float(u, Math.round(d), cls || 'dmg', {dot: !!u.isP}); UI.log(`${u.name}受到${label} ${Math.round(d)} 傷害`);
   if (u.isP) { hurtReset(u); painStore(Math.round(d)); }
   await checkDeathAsync(u);
 }
@@ -380,14 +383,15 @@ function doBreak(E) {
   if (E.charging || bigIntent(E)) B.handled = true;   // 蓄力或亮著大招時被打出破綻，也算應對
   E.breakV = 0; E.charging = false; E.intent = null;
   stDel(E, 'freeze'); stAdd(E, 'broken', 1, 999);
-  UI.float(E, '破防！', 'brk'); UI.breakFx && UI.breakFx(); UI.log(`${E.name}被打出破綻！跳過下一次行動，受到傷害 ×${BREAK_DMG}`);
+  UI.float(E, '破防！', 'brk', {duck: !B.brokeOnce || E.rank === '頭目'}); B.brokeOnce = true; UI.breakFx && UI.breakFx(); UI.log(`${E.name}被打出破綻！跳過下一次行動，受到傷害 ×${BREAK_DMG}`);
   mythicHeal(B.P, '破防');
 }
 // 打斷蓄力（巨人腕環、流星箭羽）：一般與精英暈眩 1 回合，頭目只取消
 function interruptCharge(E, src) {
   if (!E.charging && !(E.intent && E.intent.k === 'heavy')) return false;
   E.charging = false; E.future = []; B.handled = true;
-  mythicHeal(B.P, '打斷');
+  mythicHeal(B.P, '打斷'); counterHeal(B.P); AU.sfx('interrupt');
+  if (resOn('cleave')) B.P.cleaveReady = true;   // 共鳴・斬鐵：下一次普通攻擊追加兩刀
   if (E.rank === '頭目') { E.intent = {k: 'attack', m: 1, hits: 1, extra: []}; UI.log(`${src}打斷了${E.name}的蓄力！`); }
   else { E.intent = null; stAdd(E, 'freeze', 1, 99); UI.float(E, '暈眩', 'status'); UI.log(`${src}打斷了蓄力，${E.name}暈眩了！`); }
   return true;
@@ -411,10 +415,11 @@ async function pHit(mult, o = {}) {
   const r = attackRoll(P, E, mult, {...o, dmgMul: dm});
   const volt = !r.miss && hasAcc('雷鳴指環') && P.volt >= 3 && !o.noProc;
   P.firstAttackDone = true; P.nextBoost = 1;
-  UI.attackAnim();
+  const idx = B.actHit = (B.actHit || 0) + 1, segIdx = idx - 1;
+  await UI.attackAnim(segIdx === 0);
   if (r.miss) {
     UI.float(E, '落空', 'miss'); UI.log(`${E.name}閃開了攻擊`);
-    if (E.fx.counterDodge) await enemyCounter(1);
+    if (E.fx.counterDodge && !B.seenThrough) { B.seenThrough = true; UI.float(E, '看穿', 'status'); await enemyCounter(1); }   // 一次行動最多被反擊一次
     return r;
   }
   let d = r.dmg;
@@ -447,16 +452,19 @@ async function pHit(mult, o = {}) {
   if (E.fx.iceArmor && E.iceHits < E.fx.iceArmor) { d *= 0.7; E.iceHits++; if (E.iceHits === E.fx.iceArmor) UI.log('冰甲碎裂了！'); }
   if (P.bulwark > 0) { d += P.bulwark; UI.log(`架盾累積的力量 +${Math.round(P.bulwark)}`); P.bulwark = 0; }
   const sh = stGet(E, 'shield');
-  if (sh && !holy) { const a = Math.min(sh.v, d); sh.v -= a; d -= a; if (sh.v <= 0) stDel(E, 'shield'); }
+  let shieldAll = false;
+  if (sh && !holy) { const a = Math.min(sh.v, d); sh.v -= a; d -= a; shieldAll = d <= 0; if (sh.v <= 0) stDel(E, 'shield'); }
   d = Math.max(r.dmg > 0 ? 1 : 0, Math.round(d));
   if (execute) { d = Math.max(d, E.hp); UI.log(`終焉之誓！${E.name}被處決了`); }
   E.hp = Math.max(0, E.hp - d);
-  // 飄字：一般白、弱點橘▲、抗性灰▼、爆擊黃!、破防紫
+  // 傷害數字：一般白、弱點橘▲、抗性灰▼、爆擊檸檬黃加紅框「N!」、打出破防那一下紫色
   const nowBroken = !wasBroken && stHas(E, 'broken');
-  const fcls = nowBroken ? 'brk' : r.crit ? 'crit' : tm > 1 ? 'weak' : tm < 1 ? 'resist' : 'dmg';
-  UI.float(E, `${d}${tm > 1 ? '▲' : tm < 1 ? '▼' : ''}${r.crit ? '!' : ''}`, fcls);
-  AU.sfx('hit', {combo: P.combo, weak: tm > 1, resist: tm < 1, crit: r.crit});
-  await UI.hitEnemy(r.crit, nowBroken ? 2 : (r.crit || tm > 1) ? 1 : 0);
+  const tier = nowBroken ? 'brkhit' : r.crit && tm > 1 ? 'weakcrit' : r.crit ? 'crit' : tm > 1 ? 'weak' : tm < 1 ? 'resist' : 'normal';
+  const kill = E.hp <= 0 && !(E.fx.revive && !E.revived && !E.selfDestructed);
+  if (shieldAll) UI.float(E, '護盾', 'shield');
+  else UI.float(E, d, '', {tier, kill, idx: segIdx, up: tm > 1, down: tm < 1, onbrk: wasBroken});
+  AU.sfx('hit', {tier, idx: segIdx, combo: P.combo});
+  await UI.hitEnemy({tier, kill, rank: E.rank, idx: segIdx, magic: hitType() === 'magic'});
   // 吸血
   let ls = 0;
   if (G.cls === 'witch') ls += 0.05;
@@ -554,7 +562,7 @@ async function playerTurn() {
   }
   if (B.over) return;
   P.noDmgTurns++; P.guarding = false;
-  P.landed = false; P.breakDone = false; P.skillBreakDone = false; P.enchDotDone = false; P.voidG = 0;
+  P.landed = false; P.breakDone = false; P.skillBreakDone = false; P.enchDotDone = false; P.voidG = 0; B.seenThrough = false; B.actHit = 0; B.actN = (B.actN || 0) + 1;
   const echo = P.echo; P.echo = null;
   if (act.type === 'attack') await normalAttack();
   else if (act.type === 'skill') await useSkill(act.idx);
@@ -610,10 +618,10 @@ async function normalAttack() {
   if (B.over) return;
   // 雙刃徽章：連續普通攻擊累積連斬（第 2 次 +1 斬、第 3 次起 +2 斬）
   if (hasAcc('雙刃徽章')) {
-    if (resOn('cleave') && B.E.charging && P.chain < 2) { P.chain = 2; resFire('cleave'); }   // 共鳴・斬鐵：敵人蓄力時直接從第 3 段開始
     P.chain++;
-    const extra = P.chain >= 3 ? 2 : P.chain >= 2 ? 1 : 0;
-    for (let k = 0; k < extra && !B.over; k++) { UI.log('連斬！'); await pHit(0.6 * accScale('雙刃徽章'), {}); await sleep(120); }
+    let extra = P.chain >= 3 ? 2 : P.chain >= 2 ? 1 : 0;
+    if (P.cleaveReady) { P.cleaveReady = false; extra = 2; resFire('cleave'); }   // 共鳴・斬鐵：打斷之後這一下直接追加兩刀
+    for (let k = 0; k < extra && !B.over; k++) { await pHit(0.6 * accScale('雙刃徽章'), {chainCut: true}); AU.sfx('clink'); await sleep(110); }
   }
   if (hasAcc('百裂綁手') && ++P.normals % 3 === 0 && accOwn('百裂綁手')) P.cds[0] = Math.max(0, P.cds[0] - 2);
   if (!B.over && G.cls === 'monk' && chance(0.25)) { UI.log('連打！'); await pHit(0.5, {}); }
@@ -689,6 +697,7 @@ async function skillBody(i, pw) {
         const resist = E.rank === '頭目' || (E.rank === '精英' && chance(0.5));
         if (resist) { stAdd(E, 'slow', 1, 1); UI.float(E, '減速', 'status'); }
         else { stAdd(E, 'freeze', 1 + (hasAcc('永凍水晶') ? 1 : 0), 99); UI.float(E, '凍結', 'status'); }
+        if (resOn('icefire')) { addDot(E, 'burn', atkOf(P) * 0.3 * dotMul(), 3); resFire('icefire', E); }   // 共鳴・冰火：凍住或減速時同時點燃
       }
       break;
     }
@@ -764,7 +773,7 @@ async function useItemInBattle(idx) {
   } else if (it.category === '特殊道具') {
     switch (it.key) {
       case 'stun':
-        if (E.charging || (E.intent && E.intent.k === 'heavy')) mythicHeal(P, '打斷');
+        if (E.charging || (E.intent && E.intent.k === 'heavy')) { mythicHeal(P, '打斷'); counterHeal(P); AU.sfx('interrupt'); if (resOn('cleave')) P.cleaveReady = true; }
         E.charging = false; E.future = [];
         if (E.rank === '頭目') { E.intent = {k: 'attack', m: 1, hits: 1, extra: []}; UI.log(`${E.name}的行動被打斷了！`); }
         else { E.intent = null; stAdd(E, 'freeze', 1, 99); UI.float(E, '暈眩', 'status'); UI.log(`${E.name}被震暈了，下一次行動跳過！`); }
@@ -900,23 +909,23 @@ function estText(m, hits = 1, o = {}) {
 }
 function estHit(m) { return Math.max(1, Math.round(estOne(m))); }
 function intentInfo() {
-  if (B && stHas(B.E, 'broken')) return {text: `破防中：跳過下一次行動，受到傷害 ×${BREAK_DMG}`, warn: false};
-  if (B && stHas(B.E, 'freeze')) return {text: '凍結／暈眩中：跳過下一次行動', warn: false};
+  if (B && stHas(B.E, 'broken')) return {text: '破防中，跳過下一次行動，受到的傷害加重', warn: false};
+  if (B && stHas(B.E, 'freeze')) return {text: '凍結／暈眩中，跳過下一次行動', warn: false};
   const it = B && B.E.intent; if (!it) return null;
   let t, warn = false;
   B._est = 0;
   switch (it.k) {
-    case 'attack': t = `攻擊${it.hits > 1 ? ` ${it.hits} 連擊` : ''}（${estText(it.m, it.hits)}）`; break;
+    case 'attack': t = `攻擊${it.hits > 1 ? ` ${it.hits} 下` : ''}（${estText(it.m, it.hits)}）`; break;
     case 'charge':
       if (stHas(B.E, 'cursed') && hasAcc('咒術人偶')) { t = '想要蓄力，但會被詛咒反噬'; break; }
-      t = '蓄力中：下一次行動會重擊'; warn = true; break;
-    case 'heavy': t = `蓄力重擊 ×${it.m}（${estText(it.m, 1, {heavy: true})}）`; warn = true; break;
-    case 'special': t = `強力攻擊${it.hits > 1 ? ` ${it.hits} 連擊` : ''}（${estText(it.m, it.hits, {special: true})}）${stHas(B.E, 'cursed') && hasAcc('咒術人偶') ? '，有一半機率被詛咒反噬' : ''}`; warn = true; break;
+      t = '蓄力中，下次會重擊'; warn = true; break;
+    case 'heavy': t = `蓄力重擊（${estText(it.m, 1, {heavy: true})}）`; warn = true; break;
+    case 'special': t = `強力攻擊${it.hits > 1 ? ` ${it.hits} 下` : ''}（${estText(it.m, it.hits, {special: true})}）${stHas(B.E, 'cursed') && hasAcc('咒術人偶') ? '，有一半機率被詛咒反噬' : ''}`; warn = true; break;
     case 'boom': t = `準備自爆（${estText(it.m, 1, {sure: true})}）`; warn = true; break;
     case 'potion': t = '準備喝藥回復'; break;
     case 'heal': t = '準備回復生命'; break;
     case 'shield': t = '準備展開護盾'; break;
-    case 'rand': t = ['準備重擊 ×2（' + estText(2) + '）', '準備吃糖回復', '準備讓你頭昏（減速）'][it.r]; warn = it.r === 0; break;
+    case 'rand': t = ['準備重擊（' + estText(2) + '）', '準備吃糖回復', '準備讓你頭昏（減速）'][it.r]; warn = it.r === 0; break;
   }
   if (it.extra && it.extra.length) t += '＋' + it.extra.join('、');
   // 第 3 階段每 3 次行動追加終焉一擊；手下每回合攻擊
@@ -932,7 +941,7 @@ function intentInfo() {
   return {text: t, warn, lvl};
 }
 function intentShort(it) {
-  const m = {attack: it.hits > 1 ? '連擊' : '攻擊', charge: '蓄力', heavy: '重擊', special: '強力攻擊', boom: '自爆', potion: '喝藥', heal: '回復', shield: '護盾',
+  const m = {attack: it.hits > 1 ? `攻擊 ${it.hits} 下` : '攻擊', charge: '蓄力', heavy: '重擊', special: '強力攻擊', boom: '自爆', potion: '喝藥', heal: '回復', shield: '護盾',
     rand: ['重擊', '吃糖', '頭昏'][it.r]}[it.k] || '？';
   return m + (it.extra && it.extra.length ? '＋' + it.extra.join('、') : '');
 }
@@ -943,7 +952,7 @@ async function enemyTurn() {
 }
 async function enemyAct() {
   const {P, E} = B;
-  E.turns++;
+  E.turns++; B.eHitIdx = 0; B.actHit = 0; B.actN = (B.actN || 0) + 1;
   if (!(await turnStart(E))) { turnEnd(E); return; }
   if (B.over) return;
   const fx = E.fx;
@@ -1033,11 +1042,13 @@ async function eHit(mult, o = {}) {
 function heatOut() { B.heatOut = true; if (G.heat > 0) { G.heat = 0; UI.heatFx && UI.heatFx('out'); } }
 async function eHitBody(mult, o = {}) {
   const {P, E} = B;
-  UI.enemyAttackAnim();
+  const big0 = o.heavy || o.special || o.big || o.boom;
+  await UI.enemyWindup(big0 ? 'heavy' : (o.counter || B.eHitIdx > 0) ? 'quick' : 'first'); B.eHitIdx = (B.eHitIdx || 0) + 1;
+  if (B.over) return {miss: true, dmg: 0};
   // 格擋反擊、事件的守護結界
   if (!o.counter && stHas(P, 'parry')) {
     const p = stGet(P, 'parry'); stDel(P, 'parry');
-    UI.float(P, '格擋', 'status'); UI.log('你擋下了攻擊並反擊！');
+    UI.float(P, '格擋', 'status'); UI.log('你擋下了攻擊並反擊！'); AU.sfx('block'); await UI.guardFx('block');
     if ((o.heavy || o.special) && ownAcc('鐵壁戒指')) { P.cds[1] = 0; UI.log('完美格擋！格擋反擊冷卻歸零'); }
     await pHit(0, {skill: true, flat: atkOf(E) * 2.0 * p.v, sure: true});
     return {miss: true, dmg: 0};
@@ -1049,12 +1060,12 @@ async function eHitBody(mult, o = {}) {
   if (stHas(P, 'mirror')) {
     stDel(P, 'mirror');
     const rr = attackRoll(E, P, mult, {...o, sure: true});
-    UI.float(P, '反彈', 'status'); UI.log(`鏡盾把攻擊反彈了回去！`);
+    UI.float(P, '反彈', 'status'); UI.log(`鏡盾把攻擊反彈了回去！`); AU.sfx('block'); await UI.guardFx('block');
     await dealRaw(E, rr.dmg, '反彈', 'dmg');
     return {miss: true, dmg: 0};
   }
-  if (P.angel > 0) { P.angel--; UI.float(P, '天使擋下', 'status'); UI.log('守護天使擋下了攻擊'); await sleep(300); return {miss: true, dmg: 0}; }
-  if (G.blockHits > 0) { G.blockHits--; UI.float(P, '結界擋下', 'status'); UI.log('守護結界擋下了攻擊'); await sleep(300); return {miss: true, dmg: 0}; }
+  if (P.angel > 0) { P.angel--; UI.float(P, '天使擋下', 'status'); UI.log('守護天使擋下了攻擊'); AU.sfx('block'); await UI.guardFx('block'); await sleep(220); return {miss: true, dmg: 0}; }
+  if (G.blockHits > 0) { G.blockHits--; UI.float(P, '結界擋下', 'status'); UI.log('守護結界擋下了攻擊'); AU.sfx('block'); await UI.guardFx('block'); await sleep(220); return {miss: true, dmg: 0}; }
   let execute = 1;
   if (E.fx.execute && hpFrac(P) < E.fx.execute[0]) execute = E.fx.execute[1];
   const r = attackRoll(E, P, mult * execute, o);
@@ -1074,12 +1085,12 @@ async function eHitBody(mult, o = {}) {
   const big = o.heavy || o.special;
   // 完全擋下、延後承受的傷害不會消耗護盾
   let oathHit = false, perfect = false;
-  if (big && oathReady()) { oathHit = true; d = 0; UI.float(P, '完全擋下', 'status'); UI.log('守誓之盾擋下了這一擊！'); }
+  if (big && oathReady()) { oathHit = true; d = 0; UI.float(P, '完全擋下', 'status'); UI.log('守誓之盾擋下了這一擊！'); AU.sfx('block'); await UI.guardFx('block'); }
   else {
     if (big && hasAcc('鐵布衫')) { d *= 1 - 0.5 * accScale('鐵布衫'); E.gauge -= 50; UI.log('鐵布衫硬吃下來，反震延後了敵人的行動'); }
     // 完美防禦：防禦中擋下蓄力重擊或強力攻擊，傷害改為 −75%，並削減敵人破防值 1
     if (big && stHas(P, 'guard') && !hasAcc('城塞之心')) {
-      d *= 0.5; perfect = true; UI.float(P, '完美防禦', 'status'); UI.log('完美防禦！');
+      d *= 0.5; perfect = true; UI.float(P, '完美防禦', 'guardw'); UI.log('完美防禦！'); await UI.guardFx('perfect'); counterHeal(P);
       if (!stHas(E, 'broken')) { E.breakV -= 1; if (E.breakV <= 0) doBreak(E); }
     }
     d = applyTakenMods(P, d);
@@ -1103,7 +1114,8 @@ async function eHitBody(mult, o = {}) {
   }
   if (oathHit && !B.over) { UI.log('守誓反擊！'); await pHit(1.5 * accScale('守誓者之盾'), {sure: true}); }
   hurtReset(P);
-  UI.float(P, d, r.crit ? 'crit' : 'dmg'); UI.hitPlayer(d / P.maxHp, (o.heavy || o.boom) && !perfect && !oathHit);   // 擋下來時不放重擊聲
+  if (!oathHit) UI.float(P, d, r.crit ? 'crit' : 'dmg', {heavy: (o.heavy || o.boom) && !perfect});
+  await UI.hitPlayer(d / P.maxHp, (o.heavy || o.boom) && !perfect && !oathHit, {crit: r.crit});   // 擋下來時不放重擊聲
   if (E.fx.lifesteal) healUnit(E, d * E.fx.lifesteal);
   // 命中後的附加效果
   const oh = E.fx.onHit || {};
@@ -1138,7 +1150,7 @@ async function checkDeathAsync(u) {
     u.revived = true; u.hp = Math.max(1, Math.round(u.maxHp * u.fx.revive));
     UI.log(`${u.name}再次站了起來！`); UI.float(u, '復活', 'heal'); await sleep(500); return;
   }
-  B.over = true; B.result = 'win'; AU.sfx('enemyDie');
+  B.over = true; B.result = 'win'; UI.killFx(u);
   if (u.fx.explodeDeath) { UI.log(`${u.name}爆炸了！`); const d = Math.round(u.atk * u.fx.explodeDeath); B.P.hp = Math.max(1, B.P.hp - d); UI.float(B.P, d, 'dmg'); }
   if (hasAcc('暴風腰帶')) healUnit(B.P, B.P.maxHp * 0.1 * accScale('暴風腰帶'));
 }

@@ -527,11 +527,18 @@ def draw_bow(t, m):
 def draw_gauntlet(t, m):
     ic = Icon(diag=False)
     mc, ac = m['metal'], m['accent']
-    if t == 0:   # 布纏手
-        hand = ic.poly([(9, 10), (23, 9), (25, 14), (24, 23), (9, 24)])
-        ic.paint(hand, '#e8dcc8', 'dome', R=3)
-        for y in (12, 15, 18, 21):
-            ic.paint(ic.poly([(9, y), (24, y - 1), (24, y), (9, y + 1)]), '#c8b898', 'flat', line=False)
+    if t == 0:   # 布纏手：膚色拳頭、指節露出、布條纏在手背和手腕
+        skin, skin_k, cloth, cloth_d = '#d89a6a', '#e8b285', '#ece2cc', '#bfae8c'
+        ic.paint(ic.poly([(5, 13), (11, 12), (11, 25), (5, 25)]), cloth, 'cyl', c=18.5, hw=6)
+        for y in (15, 18.5, 22):
+            ic.paint(ic.poly([(5, y), (11, y - 0.4), (11, y + 0.8), (5, y + 1.2)]), cloth_d, 'flat', line=False)
+        hand = ic.poly([(10, 10), (22, 9), (25, 12), (25, 23), (21, 25), (10, 25)])
+        ic.paint(hand, skin, 'dome', R=3.2)
+        for y in (10, 14, 18, 22):
+            ic.paint(ic.poly([(21, y - 0.5), (26.5, y - 0.2), (27, y + 3.2), (21, y + 3.4)]), skin_k, 'dome', R=1.4)
+        for u0 in (11.5, 15.5):
+            ic.paint(ic.poly([(u0, 9.6), (u0 + 3, 9.4), (u0 + 4.2, 25), (u0 + 1.2, 25)]), cloth, 'cyl', c=u0 + 2, hw=1.6)
+            ic.paint(ic.poly([(u0 + 2.6, 9.4), (u0 + 3, 9.4), (u0 + 4.2, 25), (u0 + 3.8, 25)]), cloth_d, 'flat', line=False)
         return finish(ic, t, m)
     # 護腕
     cuff = ic.poly([(5, 13), (11, 12), (11, 25), (5, 25)])
