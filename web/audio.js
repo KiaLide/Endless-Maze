@@ -1,7 +1,7 @@
 // ============ 聲音：8-bit 即時合成（方波 ×2、三角波、雜訊），不放音檔 ============
 // 設定存在本機：音樂、音效音量（0～100）、靜音、震動
 const SETTINGS = (() => {
-  const d = {music: 60, sfx: 80, mute: false, vibrate: true};
+  const d = {music: 60, sfx: 80, mute: false, vibrate: true, shake: true};
   try { return Object.assign(d, JSON.parse(localStorage.getItem('em-settings') || '{}')); } catch (e) { return d; }
 })();
 function saveSettings() { try { localStorage.setItem('em-settings', JSON.stringify(SETTINGS)); } catch (e) {} AU.applyVol(); }
@@ -9,7 +9,11 @@ function saveSettings() { try { localStorage.setItem('em-settings', JSON.stringi
 var AU = (() => {
   let ctx = null, comp, master, musicBus, musicLP, sfxBus, echo, echoGain, noiseBuf;
   const lastPlay = {};
-  let voices = 0;
+  let voices = 0, prio = false;
+  // 音樂內部音量比原本高約 12 dB（手機外放時音樂原本比按鈕聲小很多）
+  const MUSIC_K = 1.4;
+  // 關鍵音：聲部滿了也要響
+  const KEY = new Set(['perfect', 'heavy', 'interrupt', 'shatter', 'heart', 'warn', 'lethal', 'hurt', 'enemyDie', 'block', 'playerDie', 'bossIn']);
   const mtof = m => 440 * Math.pow(2, (m - 69) / 12);
 
   function init() {
@@ -32,7 +36,7 @@ var AU = (() => {
   function applyVol() {
     if (!ctx) return;
     const m = SETTINGS.mute ? 0 : 1, t = ctx.currentTime;
-    musicBus.gain.setTargetAtTime(m * (SETTINGS.music / 100) * 0.35, t, 0.05);
+    musicBus.gain.setTargetAtTime(m * (SETTINGS.music / 100) * MUSIC_K, t, 0.05);
     sfxBus.gain.setTargetAtTime(m * (SETTINGS.sfx / 100) * 0.6, t, 0.02);
   }
   function start() {
@@ -45,7 +49,7 @@ var AU = (() => {
 
   // ---------- 基本發聲 ----------
   function osc(type, freq, t, dur, vol, bus, o = {}) {
-    if (voices >= 8 && bus === sfxBus) return;
+    if (bus === sfxBus && voices >= (prio ? 22 : 16)) return;
     const g = ctx.createGain(), s = ctx.createOscillator();
     s.type = type; s.frequency.setValueAtTime(freq, t);
     if (o.slide) s.frequency.exponentialRampToValueAtTime(Math.max(20, o.slide), t + dur);
@@ -56,7 +60,7 @@ var AU = (() => {
     if (bus === sfxBus) { voices++; s.onended = () => voices--; }
   }
   function noise(t, dur, vol, bus, f = 4000, type = 'bandpass') {
-    if (voices >= 8 && bus === sfxBus) return;
+    if (bus === sfxBus && voices >= (prio ? 22 : 16)) return;
     const src = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
     src.buffer = noiseBuf; fl.type = type; fl.frequency.value = f; fl.Q.value = 0.8;
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
@@ -67,7 +71,7 @@ var AU = (() => {
   const N = (dur, vol, f, d = 0, type) => noise(ctx.currentTime + d, dur, vol, sfxBus, f, type);
   // 帶通雜訊由 f0 掃到 f1（熔煉、光團前的上揚）
   function sweep(dur, vol, f0, f1, d = 0) {
-    if (voices >= 8) return;
+    if (voices >= (prio ? 22 : 16)) return;
     const t = ctx.currentTime + d, src = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
     src.buffer = noiseBuf; fl.type = 'bandpass'; fl.Q.value = 2;
     fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + dur);
@@ -77,7 +81,7 @@ var AU = (() => {
   }
   const SCALE = [0, 2, 4, 5, 7, 9, 11, 12, 14];   // 熔煉的「叮」：第 1 格 Do、第 2 格 Re……
   // 音樂壓低 0.3 秒（破防、頭目登場、神話掉落）
-  function duck(hold = 0) { if (!ctx) return; const t = ctx.currentTime, g = musicBus.gain, v = SETTINGS.mute ? 0 : (SETTINGS.music / 100) * 0.35; g.cancelScheduledValues(t); g.setValueAtTime(v * 0.3, t); if (hold) g.setValueAtTime(v * 0.3, t + hold); g.linearRampToValueAtTime(v, t + hold + (hold ? 0.4 : 0.3)); }   // hold：壓低後維持幾秒
+  function duck(hold = 0) { if (!ctx) return; const t = ctx.currentTime, g = musicBus.gain, v = SETTINGS.mute ? 0 : (SETTINGS.music / 100) * MUSIC_K; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.linearRampToValueAtTime(v * 0.3, t + 0.03); if (hold) g.setValueAtTime(v * 0.3, t + 0.03 + hold); g.linearRampToValueAtTime(v, t + 0.03 + hold + (hold ? 0.4 : 0.25)); }   // hold：壓低後維持幾秒
 
   // ---------- 音效 ----------
   const STEP_MAT = [
@@ -93,32 +97,47 @@ var AU = (() => {
     open: () => { S('square', 660, 0.05, 0.05); S('square', 990, 0.06, 0.05, 0.04); },
     close: () => { S('square', 990, 0.05, 0.04); S('square', 660, 0.06, 0.04, 0.04); },
     step: p => STEP_MAT[p && p.mat || 0](),
-    // 命中：音高隨連擊升高；爆擊加金屬尖響；弱點多一層「叮」；抗性改悶音
+    // 命中依級數：抗性悶「咚」、一般三層、後續段數去掉身體層並升音、弱點多一聲「叮」、爆擊加兩聲金屬尖響
     hit: (p = {}) => {
-      const c = Math.min(20, p.combo || 0), base = 220 * Math.pow(2, c / 24);
-      if (p.resist) { N(0.08, 0.22, 500, 0, 'lowpass'); S('triangle', 110, 0.08, 0.15); return; }
-      N(0.06, 0.25, 2200); S('square', base, 0.07, 0.12, 0, {slide: base * 0.5});
-      if (p.weak) { S('square', base * 4, 0.12, 0.09, 0.02); S('square', base * 6, 0.1, 0.05, 0.05); }
-      if (p.crit) { S('square', 1760, 0.15, 0.08, 0.01, {slide: 2600}); N(0.1, 0.1, 7000, 0.01, 'highpass'); }
+      const tier = p.tier || 'normal', idx = p.idx || 0;
+      const c = Math.min(20, p.combo || 0), base = 220 * Math.pow(2, c / 24) * Math.pow(2, Math.min(6, idx) / 12);
+      if (tier === 'resist') { N(0.08, 0.2, 500, 0, 'lowpass'); S('square', 600, 0.05, 0.08, 0, {slide: 400}); return; }
+      const crit = tier === 'crit' || tier === 'weakcrit';
+      N(0.04, 0.22, 2400); S('triangle', 520, 0.06, 0.1, 0, {slide: 260});
+      if (!idx) S('square', base, 0.07, crit ? 0.14 : 0.1, 0, {slide: base * 0.5});
+      if (tier === 'weak' || tier === 'weakcrit') S('square', base * 4, 0.1, 0.08, 0.02);
+      if (crit) { S('square', 1568, 0.14, 0.07, 0.005); S('square', 2349, 0.12, 0.05, 0.01); N(0.05, 0.12, 7500, 0, 'highpass'); }
+      if (tier === 'brkhit') S('square', base * 2, 0.12, 0.08, 0.02, {slide: base});
     },
     miss: () => N(0.12, 0.1, 3000, 0, 'highpass'),
-    hurt: (p = {}) => { S('square', 160, 0.15, 0.16, 0, {slide: 70}); N(0.12, 0.2, 800); },
+    whoosh: () => { sweep(0.14, 0.12, 900, 4500); },
+    block: () => { S('square', 1175, 0.12, 0.08); S('square', 1760, 0.1, 0.05, 0.01); N(0.05, 0.14, 5000, 0, 'highpass'); S('triangle', 330, 0.08, 0.1); },
+    interrupt: () => { S('square', 1320, 0.16, 0.09); S('square', 1980, 0.14, 0.06, 0.01); S('square', 660, 0.1, 0.08, 0.03, {slide: 1320}); N(0.06, 0.16, 5500, 0, 'highpass'); },
+    clink: () => { S('square', 2093, 0.04, 0.04); N(0.02, 0.05, 8000, 0, 'highpass'); },
+    hurt: (p = {}) => { S('square', 160, 0.15, 0.16, 0, {slide: 70}); N(0.12, 0.2, 800); N(0.05, 0.14, 1600); if (p.big) S('square', 233, 0.12, 0.1, 0, {slide: 117}); },
     // 破防值被削：小裂聲，剩越少音越高
     crack: (p = {}) => { const left = Math.max(0, p.left || 0); S('square', 1400 - left * 120, 0.05, 0.08); N(0.04, 0.12, 4500 - left * 300); },
-    shatter: () => { duck(); N(0.35, 0.35, 3000); S('square', 1200, 0.2, 0.08, 0, {slide: 300}); S('triangle', 70, 0.35, 0.35, 0, {slide: 40}); },
+    shatter: (p = {}) => { if (p.duck !== false) duck(); N(0.3, 0.3, 3200); S('square', 1200, 0.2, 0.08, 0, {slide: 300}); S('square', 240, 0.22, 0.12, 0, {slide: 120}); S('triangle', 70, 0.35, 0.2, 0, {slide: 40}); N(0.03, 0.12, 6000, 0.05, 'highpass'); N(0.03, 0.1, 4800, 0.11, 'highpass'); },
     comboMax: () => [0, 4, 7, 12].forEach((s, i) => S('square', 523 * Math.pow(2, s / 12), 0.08, 0.07, i * 0.05)),
-    comboBreak: () => [12, 7, 3, 0].forEach((s, i) => { S('square', 784 * Math.pow(2, (s - 12) / 12), 0.06, 0.06, i * 0.04); N(0.03, 0.05, 5000, i * 0.04); }),
+    comboBreak: () => { [12, 7, 3, 0].forEach((s, i) => S('square', 784 * Math.pow(2, (s - 12) / 12), 0.06, 0.06, i * 0.04)); N(0.03, 0.05, 5000); },
     warn: () => { S('square', 880, 0.09, 0.07); S('square', 660, 0.12, 0.07, 0.11); },
+    lethal: () => { [880, 660, 440].forEach((f, i) => S('square', f, 0.1, 0.08, i * 0.1)); S('square', 110, 0.4, 0.12); S('triangle', 55, 0.4, 0.2); },
     charge: () => { N(0.5, 0.08, 600, 0, 'lowpass'); S('triangle', 90, 0.5, 0.12, 0, {slide: 180, att: 0.3}); },
-    heavy: () => { S('triangle', 90, 0.45, 0.45, 0, {slide: 35}); N(0.3, 0.3, 300, 0, 'lowpass'); },
+    heavy: () => { S('triangle', 90, 0.45, 0.45, 0, {slide: 35}); N(0.3, 0.3, 300, 0, 'lowpass'); S('square', 220, 0.18, 0.12, 0, {slide: 90}); N(0.08, 0.2, 1200); },
     clang: () => { S('square', 1320, 0.18, 0.08); S('square', 1980, 0.15, 0.05, 0.01); N(0.08, 0.15, 6000, 0, 'highpass'); },
     guard: () => { S('triangle', 330, 0.12, 0.12); N(0.05, 0.08, 2000); },
     perfect: () => { S('square', 1046, 0.12, 0.08); S('square', 1568, 0.18, 0.07, 0.06); N(0.06, 0.1, 6000, 0, 'highpass'); },
     heal: () => [0, 4, 7].forEach((s, i) => S('triangle', 523 * Math.pow(2, s / 12), 0.14, 0.1, i * 0.06)),
+    healSoft: () => S('triangle', 1046, 0.06, 0.04),
     gold: () => { S('square', 1318, 0.06, 0.05); S('square', 1760, 0.1, 0.05, 0.05); },
     buy: () => { S('square', 988, 0.06, 0.05); S('square', 1318, 0.1, 0.05, 0.06); N(0.05, 0.05, 7000, 0.06, 'highpass'); },
     skill: () => { S('square', 440, 0.1, 0.07, 0, {slide: 880}); S('square', 660, 0.12, 0.05, 0.04, {slide: 1320}); },
-    enemyDie: () => { S('square', 330, 0.3, 0.1, 0, {slide: 60}); N(0.3, 0.12, 1200); },
+    // 敵人倒下：一般、精英多一層、頭目壓低音樂並加長
+    enemyDie: (p = {}) => {
+      if (p.rank === '頭目') { duck(1.2); S('square', 110, 0.6, 0.12, 0, {slide: 55}); S('square', 165, 0.6, 0.1, 0, {slide: 82}); S('triangle', 260, 0.4, 0.18, 0, {slide: 90}); N(0.6, 0.25, 1200, 0, 'lowpass'); return; }
+      S('triangle', 300, 0.12, 0.14, 0, {slide: 120}); S('square', 330, 0.3, 0.09, 0.14, {slide: 60}); sweep(0.25, 0.1, 2000, 400, 0.14);
+      if (p.rank === '精英') { S('square', 165, 0.35, 0.1, 0.17, {slide: 82}); N(0.2, 0.12, 900, 0.17); }
+    },
     playerDie: () => { duck(); [0, -3, -7, -12].forEach((s, i) => S('triangle', 330 * Math.pow(2, s / 12), 0.35, 0.15, i * 0.25)); },
     stairs: () => [0, 4, 7, 12, 16].forEach((s, i) => S('square', 392 * Math.pow(2, s / 12), 0.1, 0.06, i * 0.07)),
     unlock: () => [0, 7, 12, 19].forEach((s, i) => S('square', 523 * Math.pow(2, s / 12), 0.12, 0.06, i * 0.08)),
@@ -129,8 +148,8 @@ var AU = (() => {
     // 掉落依 6 級稀有度；神話用號角
     drop: (p = {}) => { const r = Math.max(0, Math.min(5, p.rare || 0)); for (let i = 0; i <= r; i++) S('square', 659 * Math.pow(2, [0, 4, 7, 12, 16, 19][i] / 12), 0.09, 0.05, i * 0.06); },
     mythic: () => { duck(1.0); [0, 0, 7, 12].forEach((s, i) => S('sawtooth', 220 * Math.pow(2, s / 12), i === 3 ? 0.8 : 0.22, 0.09, i * 0.18)); S('triangle', 110, 1.2, 0.15); },
-    bossIn: () => { duck(); S('triangle', 55, 1.0, 0.3, 0, {slide: 45}); N(0.8, 0.15, 200, 0, 'lowpass'); },
-    heart: () => { S('sine', 60, 0.12, 0.3); S('sine', 55, 0.14, 0.25, 0.16); },
+    bossIn: () => { duck(); S('triangle', 55, 1.0, 0.3, 0, {slide: 45}); N(0.8, 0.15, 200, 0, 'lowpass'); S('square', 220, 0.5, 0.07, 0.05); S('square', 330, 0.6, 0.06, 0.3); },
+    heart: () => { S('sine', 60, 0.12, 0.3); S('sine', 55, 0.14, 0.25, 0.16); S('triangle', 180, 0.08, 0.1); S('triangle', 165, 0.09, 0.08, 0.16); },
     // 熔煉：雜訊由低往高掃 0.25 秒 → 小聲金屬短響 → 「叮」（音高＝亮到第幾格）；九格全亮改成四音上行
     smelt: (p = {}) => {
       sweep(0.25, 0.14, 300, 4000);
@@ -154,9 +173,11 @@ var AU = (() => {
   function sfx(name, p) {
     if (!ctx || SETTINGS.mute || !FX[name]) return;
     const now = performance.now();
-    if (lastPlay[name] && now - lastPlay[name] < 100) return;   // 同一種音效 100 毫秒內只響一次
+    if (lastPlay[name] && now - lastPlay[name] < 30) return;   // 同一種音效 30 毫秒內只響一次（連斬、連打不會被吞掉）
     lastPlay[name] = now;
+    prio = KEY.has(name);
     try { FX[name](p); } catch (e) {}
+    prio = false;
   }
 
   // ---------- 音樂 ----------

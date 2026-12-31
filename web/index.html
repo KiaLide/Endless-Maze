@@ -6,7 +6,7 @@
 <title>Endless Maze</title>
 <meta name="theme-color" content="#0e0b12">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Silkscreen&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700;900&family=Silkscreen:wght@400;700&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -27,7 +27,7 @@
         <button id="title-load" class="btn" hidden>讀取存檔</button>
       </div>
       <p id="title-best" class="title-best"></p>
-      <p class="title-ver">測試版 v1.0.39・怪物與場景為暫定素材</p>
+      <p class="title-ver">測試版 v1.0.40・怪物與場景為暫定素材</p>
     </div>
   </section>
 
@@ -56,6 +56,7 @@
       </div>
       <div id="car-info" class="car-info"></div>
       <button id="car-go" class="btn primary big">選擇這個職業</button>
+      <button id="car-rename" class="link-btn" type="button"></button>
     </div>
   </section>
 
@@ -80,11 +81,15 @@
       <canvas id="view" aria-label="迷宮畫面"></canvas>
       <div id="battle-top" class="battle-top" hidden>
         <div class="bt-head"><span id="bt-name"></span><span id="bt-hptext" class="num"></span></div>
-        <div class="bt-bar"><div id="bt-hp"></div></div>
+        <div class="bt-bar"><div id="bt-hp-lag"></div><div id="bt-hp"></div></div>
         <div id="bt-status" class="bt-status"></div>
       </div>
-      <p id="bt-intent" class="bt-intent" aria-live="polite" hidden></p>
-      <p id="log" class="log" aria-live="polite"></p>
+      <div id="edge" class="edge"></div>
+      <div id="combo-tag" class="combo-tag" hidden></div>
+      <div class="bt-bottom">
+        <p id="log" class="log" aria-live="polite"></p>
+        <p id="bt-intent" class="bt-intent" aria-live="polite" hidden></p>
+      </div>
       <div id="floats" class="floats"></div>
       <div id="skill-banner" class="skill-banner" hidden></div>
       <div id="banner" class="flash-banner" hidden></div>

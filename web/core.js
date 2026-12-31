@@ -52,7 +52,7 @@ function newGame(name, cls, daily) {
   reseed(runSeed);
   G = {
     runSeed, daily: daily || null, saveTag: runSeed.toString(36) + Date.now().toString(36),
-    name, cls, floor: 1, step: 0, gold: 0,
+    name, cls, floor: 1, step: 0, gold: 0, firstWpn: false,
     weapon: {cls, tier: 1, roll: 1},
     armor: {set: 'hp', tier: 1, roll: 1}, acc: null, acc2: null, slot2: false,   // 開局：第 1 階武器＋粗布戰袍；第二個飾品欄在第 5 層頭目後開放
     inv: [{id: '小藥水', n: 2}],
@@ -154,12 +154,14 @@ function resPartner(idx) {
 }
 // 夥伴優先：身上有一件能共鳴、這組還沒發現過、夥伴這局還沒被送過 → 送一次（頭目寶物第一次抽、暗商的飾品格）
 // mark=false：先不記（暗商買下才算送過）
-function resGift(excl = [], mark = true) {
+// known=true：只找已經發現過的那幾組（暗商一定上架、要花錢）
+function resGift(excl = [], mark = true, known = false) {
   if (!G.slot2 && G.floor < 5) return null;
   const worn = accList(), off = G.resGift || (G.resGift = []), c = [];
   for (const r of RESONANCES) {
     if (r.cls && r.cls !== G.cls) continue;
-    if (typeof codexHas === 'function' && codexHas('res', r.id)) continue;   // 發現過的照一般機率
+    const seen = typeof codexHas === 'function' && codexHas('res', r.id);
+    if (seen !== known) continue;
     for (const [have, want] of [[r.a, r.b], [r.b, r.a]]) {
       if (!worn.some(a => ACCS[a.idx].name === have)) continue;
       const i = ACCS.findIndex(a => a.name === want);
@@ -168,6 +170,15 @@ function resGift(excl = [], mark = true) {
   }
   if (!c.length) return null;
   const i = pick(c); if (mark) off.push(i); return i;
+}
+// 身上飾品的共鳴夥伴（第二欄開之前，一般掉落與暗商不出這些）
+function partnerIdxs() {
+  const out = [];
+  for (const r of RESONANCES) {
+    if (r.cls && r.cls !== G.cls) continue;
+    for (const [have, want] of [[r.a, r.b], [r.b, r.a]]) if (accList().some(a => ACCS[a.idx].name === have)) { const i = ACCS.findIndex(a => a.name === want); if (i >= 0) out.push(i); }
+  }
+  return out;
 }
 function accTarget(it) {
   const same = ACC_SLOTS.find(k => G[k] && G[k].idx === it.idx); if (same) return same;
@@ -344,7 +355,7 @@ function rollRoll() {
 // 滿 3 級火苗：這次掉的裝備（頭目寶物三件都算）數值保底 100%，用掉後歸零
 function makeDrop(kind, loot) {
   if (!loot) loot = rollLoot(kind);
-  const hot = G.heat >= 3 && loot !== 'none' && loot !== 'item';
+  const hot = G.heat >= 3 && loot !== 'none' && loot !== 'item' && loot !== 'first';
   G.heatOn = hot;
   const d = makeDrop0(kind, loot);
   G.heatOn = false;
@@ -352,23 +363,37 @@ function makeDrop(kind, loot) {
   return d;
 }
 function makeDrop0(kind, loot) {
-  if (loot === 'boss') {   // 頭目：本職武器（階級 +1），或兩件本職飾品挑一件
+  const hot = G.heatOn;
+  // 火苗保底：階級至少比身上那件高一階（防具換別套時高兩階）
+  const hotTier = (t, cur, plus = 1) => hot ? clamp(Math.max(t, cur + plus), 1, 20) : t;
+  if (loot === 'boss') {   // 頭目：本職武器（階級 +1），或兩件本職飾品挑一件；第 5 層開第二欄那次改成三件飾品
     const pool = ownAccPool().filter(i => !accList().some(a => a.idx === i));
     const a = pick(pool); let b = pick(pool.filter(i => i !== a));
     const gift = resGift([a, b]); if (gift != null) b = gift;   // 夥伴優先：換掉其中一件
-    return {type: 'boss', options: [{type: 'weapon', item: newWeapon(G.cls, dropTier('boss'))},
-      {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}]};
+    const acc = i => ({type: 'acc', item: {idx: i, roll: rollRoll()}});
+    if (!G.slot2 && G.floor >= 5) { const c = pick(pool.filter(i => i !== a && i !== b)); return {type: 'boss', options: [acc(c), acc(a), acc(b)]}; }
+    return {type: 'boss', options: [{type: 'weapon', item: newWeapon(G.cls, hotTier(dropTier('boss'), G.weapon.cls === G.cls ? G.weapon.tier : 0))}, acc(a), acc(b)]};
   }
   const elite = kind === 'elite';
   if (loot === 'none') return null;
-  if (loot === 'weapon') {
-    const cls = elite || chance(0.5) ? G.cls : pick(CLASSES.filter(c => c !== G.cls));
-    return {type: 'weapon', item: newWeapon(cls, dropTier(kind))};
+  if (loot === 'first') {   // 每局第一場一般戰鬥：本職武器，比開局那把高兩階，數值至少 100%
+    G.firstWpn = true;
+    const w = newWeapon(G.cls, 3); w.roll = Math.max(1, w.roll); return {type: 'weapon', item: w};
   }
-  if (loot === 'armor') return {type: 'armor', item: {set: pick(ARMOR_SETS), tier: dropTier(kind), roll: rollRoll()}};
+  if (loot === 'weapon') {
+    const cls = elite || hot || chance(0.5) ? G.cls : pick(CLASSES.filter(c => c !== G.cls));
+    return {type: 'weapon', item: newWeapon(cls, hotTier(dropTier(kind), G.weapon.cls === G.cls ? G.weapon.tier : 0))};
+  }
+  if (loot === 'armor') {
+    if (hot) {   // 火苗保底：身上那一套（高一階）或別套（高兩階）
+      const same = chance(0.5);
+      return {type: 'armor', item: {set: same ? G.armor.set : pick(ARMOR_SETS.filter(x => x !== G.armor.set)), tier: hotTier(dropTier(kind), G.armor.tier, same ? 1 : 2), roll: rollRoll()}};
+    }
+    return {type: 'armor', item: {set: pick(ARMOR_SETS), tier: dropTier(kind), roll: rollRoll()}};
+  }
   if (loot === 'acc') {
-    const own = elite || chance(0.5);
-    const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i));
+    const own = elite || chance(0.5), noP = G.slot2 ? [] : partnerIdxs();
+    const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i) && !noP.includes(i));
     return {type: 'acc', item: {idx: pick(pool), roll: rollRoll()}};
   }
   return {type: 'item', item: rollItemId(elite ? 'elite' : 'normal')};
@@ -520,7 +545,7 @@ function applyFx(fx, isBad) {
       case 'battle': { out.battle = a; out.text.push({normal: '立刻遭遇戰鬥！', strong: '立刻遭遇強化怪物！', elite: '立刻遭遇精英怪物！'}[a]); break; }
       case 'skill': {
         G.next.skill = a;
-        out.text.push(a === 'cdhalf' ? '下一場戰鬥：技能 CD 減半' : '下一場戰鬥：技能從冷卻中開始'); break;
+        out.text.push(a === 'cdhalf' ? '下一場戰鬥：技能冷卻減半' : '下一場戰鬥：技能從冷卻中開始'); break;
       }
       case 'dropfloor': { G.dropFloor = SHORT_STEPS; out.text.push('數步內掉落的裝備數值保底 100%'); break; }
     }

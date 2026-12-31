@@ -209,6 +209,6 @@ const RESONANCES = [
   {id: 'radiance',   name: '聖輝', a: '慈光念珠', b: '聖印護符', cls: null, text: '溢出回復造成的神聖傷害也吃聖印加成，而且不消耗聖印'},
   {id: 'rot',        name: '腐咒', a: '咒術人偶', b: '毒蛛胸針', cls: 'witch', text: '詛咒也算一種持續傷害'},
   {id: 'taichi',     name: '太極', a: '氣功念珠', b: '流水腕輪', cls: 'monk', text: '運氣之後的下一擊更重'},
-  {id: 'icefire',    name: '冰火', a: '熔岩寶珠', b: '永凍水晶', cls: null, text: '被凍結或減速的敵人，灼燒每回合燒兩次'},
-  {id: 'cleave',     name: '斬鐵', a: '雙刃徽章', b: '破軍護符', cls: null, text: '敵人蓄力時，連斬一開始就追加兩斬'},
+  {id: 'icefire',    name: '冰火', a: '熔岩寶珠', b: '永凍水晶', cls: null, text: '冰霜新星凍住或減速敵人時，也讓牠灼燒；被凍住或變慢的敵人，灼燒每回合燒兩次'},
+  {id: 'cleave',     name: '斬鐵', a: '雙刃徽章', b: '破軍護符', cls: null, text: '打斷敵人蓄力之後，下一次普通攻擊追加兩刀'},
 ];
