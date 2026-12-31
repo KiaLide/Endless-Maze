@@ -18,8 +18,8 @@
   if (sc === 'glow') { setup('wizard', 26); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 16, roll: 1.1}}; await dropGlow(d); return; }
   if (sc === 'glowm') { setup('wizard', 38); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 20, roll: 1.1, myth: true}}; dropGlow(d); return; }
   if (sc === 'clear') { setup('ranger', 10); refreshHud(); await floorClear(); return; }
-  if (sc === 'clear2') { setup('ranger', 13); refreshHud(); await floorClear(); return; }
-  if (sc === 'death') { setup('monk', 24); G.hl = null; noteHl('legend', 'misc:acc' + A('氣功手環'), '拿到傳說飾品「氣功手環」'); G.newLit = ['mon:' + MONS[3].name, 'mon:' + MONS[7].name, 'misc:acc' + A('氣功手環')]; G.hp = 0; await gameOver(Object.assign({}, MONS.find(m => m.rank === '基本' && m.region === MONS[30].region) || MONS[30])); return; }
+  if (sc === 'clear2') { setup('ranger', 15); refreshHud(); await floorClear(); return; }
+  if (sc === 'death') { setup('monk', 24); G.hl = null; const mi = ACCS.findIndex(a => a.class_id === 'monk'); noteHl('legend', 'misc:acc' + mi, `拿到傳說飾品「${ACCS[mi].name}」`); G.newLit = ['mon:' + MONS[3].name, 'mon:' + MONS[7].name, 'misc:acc' + mi]; G.hp = 0; await gameOver(Object.assign({}, MONS.find(m => m.rank === '基本' && m.region === MONS[30].region) || MONS[30])); return; }
   if (sc === 'deathb') { setup('cleric', 20); noteHl('res', null, '發現共鳴「聖輝」'); G.hp = 0; B = {cause: '重擊'}; await gameOver(Object.assign({}, MONS.filter(m => m.rank === '頭目')[1], {hp: 140, maxHp: 900})); return; }
   if (sc === 'codex') { setup('cleric', 1); show('scr-title'); codexAdd('res', 'radiance', 'misc:acc0'); later(() => { const b = document.querySelector('[data-help="cx:res"]'); b && b.click(); }, 600); await openCodex(); return; }
   if (sc === 'smelt') { setup('swordsman', 9); G.weapon = {cls: 'swordsman', tier: 5, roll: 1.02}; refreshHud(); await takeDrop({type: 'weapon', item: {cls: 'swordsman', tier: 4, roll: 1.12}}, '擊敗了敵人'); return; }
