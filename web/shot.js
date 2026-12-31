@@ -9,8 +9,8 @@
   // 打擊感截圖：開一場戰鬥，演出一段後凍住整個畫面（停掉繪圖與 CSS 動畫）
   const raf0 = window.requestAnimationFrame.bind(window);
   window.requestAnimationFrame = f => window.__frozen ? 0 : raf0(f);
-  const freeze = ms => new Promise(r => later(() => { window.__frozen = true; document.getAnimations().forEach(a => a.pause()); r(); }, ms));
-  const fight = async (cls, floor, kind = 'normal') => { setup(cls, floor); try { localStorage.setItem('em-hints', JSON.stringify({skill: 1, weak: 1, combobreak: 1, charge: 1, perfect: 1})); } catch (e) {} doBattle(kind, 'none'); await new Promise(r => later(r, 1600)); };
+  const freeze = ms => new Promise(r => later(() => { window.__frozen = true; Element.prototype.remove = function () {}; document.getAnimations().forEach(a => a.pause()); r(); }, ms));
+  const fight = async (cls, floor, kind = 'normal') => { setup(cls, floor); try { localStorage.setItem('em-hints', JSON.stringify({skill: 1, weak: 1, combobreak: 1, charge: 1, perfect: 1})); } catch (e) {} doBattle(kind, 'none'); await new Promise(r => later(r, 1600)); if (sc !== 'fx-charge') { B.E.charging = false; B.E.intent = {k: 'attack', m: 1, hits: 1}; battleRefresh(); } };
   const at = ms => new Promise(r => later(r, ms));
   if (sc === 'fx-hits') { await fight('swordsman', 8); const E = B.E; B.actN = 1;
     for (let i = 0; i < 3; i++) { UI.float(E, 38 + i * 4, '', {tier: 'normal', idx: i}); AU.sfx('hit', {tier: 'normal', idx: i}); UI.hitEnemy({tier: 'normal', idx: i, rank: E.rank}); await at(120); }
