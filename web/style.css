@@ -542,7 +542,7 @@ small.pick-need { font-size: .8em; }
 .ruler i.b { background: #ffd34a; }
 .ruler i.pop { animation: notchPop .45s steps(3); }
 .ruler { align-items: center; }
-.ruler .r-hot { width: 4px; height: 6px; margin-left: 2px; background: linear-gradient(#ffe066 0 33%, #ff9428 33% 70%, #c04a1a 70%); clip-path: polygon(50% 0, 100% 60%, 75% 100%, 25% 100%, 0 60%); }
+.ruler .r-hot { width: 5px; height: 7px; margin-left: 2px; background: linear-gradient(#ffe066 0 33%, #ff9428 33% 70%, #c04a1a 70%); clip-path: polygon(50% 0, 100% 60%, 75% 100%, 25% 100%, 0 60%); }
 .ruler.faint { opacity: .5; }
 .ruler i.pre { animation: notchPre 1.2s steps(2) infinite; }
 @keyframes notchPre { 0% { background: #3a3045; } 50% { background: #ffd34a; } }
@@ -646,3 +646,4 @@ small.pick-need { font-size: .8em; }
   background: linear-gradient(#5fe0c8, #5fe0c8) center / 3px 9px no-repeat, linear-gradient(#5fe0c8, #5fe0c8) center / 9px 3px no-repeat;
   animation: qSpark 1.2s steps(1) infinite; }
 @keyframes qSpark { 0%, 70% { opacity: 0; } 72%, 100% { opacity: 1; } }
+.cx-res li.off b { color: #5a4e6a; }

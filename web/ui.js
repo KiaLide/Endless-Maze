@@ -1259,10 +1259,12 @@ async function takeDrop(d, head = '') {
   const firstSmelt = smeltOk && !hintSeen('m-smelt');
   const alt = smeltOk ? ['熔煉', 'smelt'] : [`換成金幣 ${sv}`, 'sell'];
   const hint = firstSmelt ? modalHint('m-smelt', '熔煉：把新的吃掉，讓身上這件變強') : cur ? modalHint('m-drop', '綠色▲是變強，紅色▼是變弱') : '';
-  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>${hint}
+  const mp = modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>${hint}
     <p class="verdict v-${vd.k}">${vd.text}</p>
     <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div></div>`,
     [['裝備', 'equip', vd.k === 'down' || (same && smeltOk) ? '' : 'primary'], [alt[0], alt[1], (vd.k === 'down' || (same && smeltOk) ? 'primary' : '') + (same && smeltOk ? ' gold' : '') + (firstSmelt ? ' glow' : '')]], 'wide');
+  if (document.activeElement) document.activeElement.blur();   // 不要讓焦點框看起來像預選了「裝備」
+  const v = await mp;
   if (v === 'equip') equipNew(d.type, d.item, slot);
   else if (v === 'smelt') { const before = {...cur}; withMaxHpChange(() => smelt(d.type, slot, d.item)); await smeltFx(d.type, d.item, before, G[slot || d.type], 'h'); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
