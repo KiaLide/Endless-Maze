@@ -2200,7 +2200,7 @@ function dnFloat(u, text, cls, o = {}) {
   const rec = {el, inner, t: now, kind, px, dy: 0, amt: kind === 'heal' ? +String(label).replace(/[+,]/g, '') : 0};
   // 同一條道 600ms 內的舊數字往上推（P 道往下推）
   const list = DN[lane];
-  const step = Math.round(px * 0.9 / 3) * 3;
+  const step = Math.round(px * 1.15 / 3) * 3;   // 往上推一整行多一點，上下兩個字不會黏在一起
   for (const r of list) if (now - r.t < 600) { r.dy -= step; r.el.style.transform = `translate(-50%, -50%) translateY(${r.dy}px)`; }
   list.push(rec);
   while (list.length > DN_CAP[lane]) { const old = list.shift(); old.el.classList.add('out'); setTimeout(() => old.el.remove(), 100); }
