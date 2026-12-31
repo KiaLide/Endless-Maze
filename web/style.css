@@ -214,7 +214,11 @@ button { font: inherit; color: inherit; }
 .shop-refresh { width: 100%; margin-top: 8px; }
 .shop-refresh:disabled { opacity: .45; }
 .slot-btn { text-align: left; font-size: 14px; white-space: normal; }
-#title-load { margin-top: 4px; }
+#title-load { margin-top: 0; }
+.title-cont { margin-top: 18px; display: flex; align-items: center; gap: 10px; padding: 10px 22px 10px 12px; font-size: 17px; box-shadow: 0 0 18px rgba(240, 195, 90, .35); }
+.title-cont .spr { flex: none; }
+.title-btns { display: grid; grid-template-columns: repeat(2, minmax(120px, auto)); gap: 8px; justify-content: center; margin-top: 6px; }
+.title-btns .btn[hidden] { display: none; }
 .spr { flex: none !important; }
 .act-row { display: grid; grid-template-columns: 2fr 1fr; gap: 6px; }
 .act.guard { background: #1a2a3a; border-color: #3a5a7a; font: 700 16px var(--display); display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -505,3 +509,115 @@ small.pick-need { font-size: .8em; }
   .acc-btns { flex: none; flex-direction: row; gap: 10px; }
   .acc-btns .acc-act { flex: 1 1 0; }
 }
+
+/* ---------- 圖鑑、剪影 ---------- */
+.spr.sil { background: none; image-rendering: pixelated; }
+.spr.sil-off { filter: brightness(0); opacity: .5; }
+.spr.dim25 { filter: brightness(.25); }
+.cx-tabs { grid-template-columns: repeat(5, 1fr); }
+.cx-bar { height: 4px; background: #3a3045; margin: 2px 0 10px; }
+.cx-bar i { display: block; height: 100%; background: var(--gold); }
+.cx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 8px 4px; }
+.cx-cell { display: flex; flex-direction: column; align-items: center; gap: 3px; min-height: 64px; justify-content: flex-end; }
+.cx-cell span { font-size: 11px; text-align: center; line-height: 1.2; color: var(--text, #e8e0d0); }
+.cx-list { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 14px; font-size: 13px; }
+.cx-list li { padding: 2px 0; break-inside: avoid; }
+.cx-list li.off, .cx-res li.off { color: var(--dim); }
+.cx-res { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.cx-res li { display: flex; gap: 10px; align-items: center; }
+.cx-res small { display: block; color: var(--dim); font-size: 12px; }
+.cx-pair { display: flex; align-items: center; gap: 2px; flex: none; min-width: 84px; justify-content: center; }
+.cx-q { color: #5fe0c8; font-weight: 700; font-size: 18px; }
+.chain { flex: none; image-rendering: pixelated; vertical-align: middle; }
+
+/* ---------- 熔煉刻痕、熔滿、熔煉動畫 ---------- */
+.gico { position: relative; display: inline-flex; flex-direction: column; align-items: center; gap: 2px; flex: none; }
+.ruler { display: flex; gap: 1px; height: 4px; }
+.ruler i { width: 5px; height: 4px; background: #3a3045; }
+.ruler i.a { background: #8a6a2a; }
+.ruler i.b { background: #ffd34a; }
+.ruler i.pop { animation: notchPop .45s steps(3); }
+@keyframes notchPop { 0% { background: #fff; transform: scaleY(1.8); } 100% { transform: none; } }
+.gico.molten > .spr { box-shadow: 0 0 0 1px #fff2b0, 0 0 8px 3px rgba(255, 140, 40, .55); }
+.gico.molten::after { content: ''; position: absolute; right: -2px; top: -2px; width: 3px; height: 3px; background: #ffd34a; box-shadow: 0 0 3px #ff8a28; }
+.btn.glow, .acc-act.glow { box-shadow: 0 0 0 2px #ffd34a, 0 0 14px rgba(255, 211, 74, .7); animation: glowPulse 1.2s ease-in-out infinite; }
+@keyframes glowPulse { 50% { box-shadow: 0 0 0 2px #ffd34a, 0 0 4px rgba(255, 211, 74, .3); } }
+.mhint { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 2px 0 6px; color: var(--gold); font-size: 13px; }
+.mhint i { font-style: normal; display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; background: var(--gold); color: #1d1406; font-size: 11px; font-weight: 900; flex: none; }
+.smelt-fx { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; background: rgba(8, 6, 12, .55); cursor: pointer; }
+.smelt-fx p { margin: 0; color: #fff3d6; font-weight: 700; opacity: 0; transition: opacity .2s; }
+.smelt-fx.hit p { opacity: 1; }
+.sf-box { position: relative; width: 200px; height: 140px; display: grid; place-items: center; }
+.sf-new { position: absolute; transition: transform .33s cubic-bezier(.3, -.4, .6, 1), opacity .33s; }
+.smelt-fx.h .sf-new { transform: translate(80px, 0); }
+.smelt-fx.v .sf-new { transform: translate(0, -64px); }
+.smelt-fx.go .sf-new { transform: translate(0, 0) scale(.06); opacity: .9; filter: brightness(4); }
+.smelt-fx.hit .sf-new { opacity: 0; }
+.smelt-fx.hit .sf-old .spr { animation: whiteFlash .25s steps(2); }
+.smelt-fx.hit .gico.molten > .spr { animation: whiteFlash .25s steps(2), moltenFlash .6s .25s; }
+@keyframes whiteFlash { 0% { filter: brightness(3); } 100% { filter: none; } }
+@keyframes moltenFlash { 40% { box-shadow: 0 0 0 2px #fff, 0 0 22px 8px rgba(255, 150, 40, .9); } }
+
+/* 火苗（熱度）：HP 左邊固定 20px，可往上超出 */
+.hp .heat { flex: none; width: 20px; height: 16px; position: relative; font-style: normal; }
+.heat svg { position: absolute; left: 4px; bottom: -2px; overflow: visible; image-rendering: pixelated; }
+.heat .fl { opacity: 0; animation: flk .45s steps(1) infinite; }
+.heat .fl.f1 { animation-delay: -.15s; } .heat .fl.f2 { animation-delay: -.3s; }
+@keyframes flk { 0% { opacity: 1; } 33.34% { opacity: 0; } 100% { opacity: 0; } }
+.heat .sm { opacity: 0; animation: smk .45s steps(1) 1 forwards; }
+.heat .sm.f1 { animation-delay: .15s; } .heat .sm.f2 { animation-delay: .3s; }
+@keyframes smk { 0% { opacity: 1; } 33.34% { opacity: 0; } 100% { opacity: 0; } }
+.heat.pop svg { animation: heatpop .3s steps(3); }
+@keyframes heatpop { 0% { transform: scale(1.5); } 100% { transform: scale(1); } }
+.heat-spark { position: fixed; width: 4px; height: 4px; background: #fff2a8; box-shadow: 0 0 0 1px #ff9a2a, 0 0 6px #ffb040; z-index: 60; pointer-events: none; }
+/* 掉落光團 */
+.drop-glow { position: absolute; image-rendering: pixelated; pointer-events: none; z-index: 6; }
+.view-wrap.myth-glow::after { content: ''; position: absolute; inset: 0; pointer-events: none; z-index: 5; box-shadow: inset 0 0 60px 10px rgba(255, 90, 120, .45); }
+/* 頭目寶物重抽 */
+.pick-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.btn.reroll { padding: 4px 8px; font-size: 12px; }
+.btn.reroll:disabled { opacity: .5; }
+.cmp.flip .pick-card { animation: cardflip .2s steps(4) both; }
+.cmp.flip .pick-card:nth-child(2) { animation-delay: .1s; }
+.cmp.flip .pick-card:nth-child(3) { animation-delay: .2s; }
+@keyframes cardflip { 0% { transform: scaleX(1); } 50% { transform: scaleX(0); } 100% { transform: scaleX(1); } }
+/* HUD 頭目距離：4 顆圓點＋紅色小骷髏 */
+.bdots { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; vertical-align: middle; }
+.bdots i { width: 4px; height: 4px; border-radius: 50%; background: #3a3045; }
+.bdots i.on { background: var(--gold, #ffd34a); }
+.bdots .skull { color: #5a3a44; margin-left: 2px; }
+.bdots .skull.on { color: #ff4a4a; }
+/* 橫幅裡的預告 */
+.mpv { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; }
+.mpv small { font-size: 11px; color: #d8cfc0; }
+.mpv .bq { display: grid; place-items: center; background: #2e2640; border: 1px solid #a08550; color: #a08550; font-size: 18px; }
+.bn-row { display: flex; align-items: flex-end; justify-content: center; gap: 8px; margin-top: 6px; }
+.bn-row .bn-boss { margin-left: 8px; }
+.bn-next { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; font-size: 13px; color: #e8b0a8; }
+/* 死亡畫面 */
+.ov-boss { display: flex; align-items: center; gap: 6px; justify-content: center; margin: 2px auto 6px; width: 70%; }
+.ov-bar { flex: 1; height: 6px; background: #1a0b0b; border: 1px solid #050308; }
+.ov-bar i { display: block; height: 100%; background: var(--blood, #c03a30); }
+.ov-prog { position: relative; margin: 34px 44px 10px 8px; height: 12px; cursor: pointer; }
+.ov-track { position: absolute; inset: 3px 0; background: #2a2236; border: 1px solid #050308; }
+.ov-fill { display: block; height: 100%; width: calc(var(--at) * 100%); background: linear-gradient(#ffd34a, #c08a2a); animation: ovfill .5s ease-out both; }
+.ov-prog.done .ov-fill { animation: none; }
+@keyframes ovfill { from { width: 0; } }
+.ov-me { position: absolute; top: -2px; width: 4px; height: 16px; margin-left: -2px; background: #fff; box-shadow: 0 0 0 1px #000; }
+.ov-me b { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); font: 700 13px var(--num); color: #fff; }
+.ov-flag { position: absolute; top: 16px; transform: translateX(-4px); font-size: 11px; color: #ffd34a; white-space: nowrap; }
+.ov-end { position: absolute; right: -40px; top: 50%; transform: translateY(-60%); }
+.ov-row { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 22px; font-size: 12px; color: #e8dcc4; }
+.ov-hl { display: inline-flex; align-items: center; gap: 6px; text-align: left; }
+.ov-sep { width: 1px; height: 22px; background: #5a4a60; }
+.ov-lit { display: inline-flex; align-items: center; gap: 4px; }
+.over-v #modal-btns { flex-direction: column; align-items: stretch; }
+.over-v #modal-btns .btn { width: 100%; }
+.over-v #modal-btns .btn.primary { padding: 14px; font-size: 17px; }
+/* 飾品共鳴：青綠 #5fe0c8 */
+.gico.res-on > .spr, .gico.res-on > img { box-shadow: 0 0 0 1px #5fe0c8, 0 0 8px 1px rgba(95, 224, 200, .55); animation: respulse 1.6s steps(4) infinite; }
+@keyframes respulse { 50% { box-shadow: 0 0 0 1px #5fe0c8, 0 0 3px 0 rgba(95, 224, 200, .3); } }
+.res-line { display: flex; align-items: center; gap: 4px; color: #5fe0c8; font-size: 12px; margin: 2px 0 0; }
+.res-line .chain { flex: none; }
+.chip.res { color: #5fe0c8; border-color: #2f7a6c; background: rgba(95, 224, 200, .1); }
+.flash-banner.res h2 { color: #5fe0c8; display: flex; align-items: center; justify-content: center; gap: 6px; }

@@ -65,6 +65,17 @@ var AU = (() => {
   }
   const S = (type, f, dur, vol, d = 0, o) => osc(type, f, ctx.currentTime + d, dur, vol, sfxBus, o);
   const N = (dur, vol, f, d = 0, type) => noise(ctx.currentTime + d, dur, vol, sfxBus, f, type);
+  // 帶通雜訊由 f0 掃到 f1（熔煉、光團前的上揚）
+  function sweep(dur, vol, f0, f1, d = 0) {
+    if (voices >= 8) return;
+    const t = ctx.currentTime + d, src = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
+    src.buffer = noiseBuf; fl.type = 'bandpass'; fl.Q.value = 2;
+    fl.frequency.setValueAtTime(f0, t); fl.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(fl); fl.connect(g); g.connect(sfxBus); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.02);
+    voices++; src.onended = () => voices--;
+  }
+  const SCALE = [0, 2, 4, 5, 7, 9, 11, 12, 14];   // 熔煉的「叮」：第 1 格 Do、第 2 格 Re……
   // 音樂壓低 0.3 秒（破防、頭目登場、神話掉落）
   function duck() { if (!ctx) return; const t = ctx.currentTime, g = musicBus.gain, v = SETTINGS.mute ? 0 : (SETTINGS.music / 100) * 0.35; g.cancelScheduledValues(t); g.setValueAtTime(v * 0.3, t); g.linearRampToValueAtTime(v, t + 0.3); }
 
@@ -120,6 +131,23 @@ var AU = (() => {
     mythic: () => { duck(); [0, 0, 7, 12].forEach((s, i) => S('sawtooth', 220 * Math.pow(2, s / 12), i === 3 ? 0.8 : 0.22, 0.09, i * 0.18)); S('triangle', 110, 1.2, 0.15); },
     bossIn: () => { duck(); S('triangle', 55, 1.0, 0.3, 0, {slide: 45}); N(0.8, 0.15, 200, 0, 'lowpass'); },
     heart: () => { S('sine', 60, 0.12, 0.3); S('sine', 55, 0.14, 0.25, 0.16); },
+    // 熔煉：雜訊由低往高掃 0.25 秒 → 小聲金屬短響 → 「叮」（音高＝亮到第幾格）；九格全亮改成四音上行
+    smelt: (p = {}) => {
+      sweep(0.25, 0.14, 300, 4000);
+      S('square', 1568, 0.05, 0.03, 0.25); N(0.05, 0.05, 6500, 0.25, 'highpass');
+      if (p.full) [0, 4, 7, 12].forEach((x, i) => S('square', 523 * Math.pow(2, x / 12), 0.12, 0.06, 0.32 + i * 0.07));
+      else S('triangle', 523 * Math.pow(2, SCALE[Math.max(0, Math.min(8, (p.notch || 1) - 1))] / 12), 0.3, 0.12, 0.32);
+    },
+    // 火苗長大：很小聲的三角波短音＋高頻劈啪，1～3 級音高依序升；用掉：兩音上行
+    heatUp: (p = {}) => { const f = [0, 392, 494, 587][Math.max(1, Math.min(3, p.lv || 1))]; S('triangle', f, 0.1, 0.06); N(0.03, 0.05, 7000, 0.02, 'highpass'); N(0.02, 0.04, 8000, 0.07, 'highpass'); },
+    heatUse: () => { S('square', 784, 0.06, 0.05); S('square', 1175, 0.1, 0.05, 0.06); },
+    // 光團前的輕上揚（史詩以上）
+    dropRise: () => sweep(0.2, 0.06, 800, 5000),
+    // 重抽：buy＋三下短雜訊「啪」，和三張卡翻面同步
+    reroll: () => { S('square', 988, 0.06, 0.05); S('square', 1318, 0.1, 0.05, 0.06); [0.1, 0.2, 0.3].forEach(d => N(0.03, 0.12, 3500, d)); },
+    // 共鳴：兩個差一點點的方波拍頻 → 0.3 秒後合成完美五度＋三角波低音（約 0.7 秒）
+    resonate: () => { duck(); S('square', 440, 0.3, 0.05); S('square', 446, 0.3, 0.05); S('square', 440, 0.4, 0.05, 0.3); S('square', 660, 0.4, 0.05, 0.3); S('triangle', 110, 0.45, 0.16, 0.3); },
+    ding: () => S('triangle', 1318, 0.12, 0.05),
   };
   function sfx(name, p) {
     if (!ctx || SETTINGS.mute || !FX[name]) return;
@@ -176,12 +204,12 @@ var AU = (() => {
     }
     return cache[id] = {T, secs};
   }
-  const seq = {timer: null, id: null, song: null, sec: 0, step: 0, next: 0, layer: 0, shift: 0, tempo: 1, low: 0, phase: 0, heartAt: 0};
+  const seq = {timer: null, id: null, song: null, sec: 0, step: 0, next: 0, layer: 0, shift: 0, tempo: 1, low: 0, phase: 0, heartAt: 0, deep: 0, beat: false};
   function schedule() {
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
     // 低生命：心跳聲，生命越低越快
-    if (seq.low > 0 && now >= seq.heartAt) { sfx('heart'); seq.heartAt = now + 1.1 - seq.low * 0.55; }
+    if (seq.low > 0 && seq.beat && now >= seq.heartAt) { sfx('heart'); seq.heartAt = now + 1.1 - seq.low * 0.55; }
     if (!seq.song) return;
     const T = seq.song.T, spb = 60 / (T.bpm * seq.tempo) / 2;   // 八分音符長度
     if (seq.next < now) seq.next = now + 0.05;
@@ -206,7 +234,7 @@ var AU = (() => {
           noise(t, 0.03, 0.04 * v, musicBus, 8000, 'highpass');
         }
         // 精英：多一層高八度琶音；頭目每個階段各加一層
-        if (L >= 2 || (boss && ph >= 2)) osc('square', mtof(sec.arp[(i + 2) % sec.arp.length] + sh + 12), t, spb * 0.5, 0.02 * v, musicBus);
+        if (L >= 2 || seq.deep || (boss && ph >= 2)) osc('square', mtof(sec.arp[(i + 2) % sec.arp.length] + sh + 12), t, spb * 0.5, 0.02 * v, musicBus);
         if (boss && ph >= 3 && i % 2 === 1) osc('square', mtof(sec.lead[i - 1] != null ? sec.lead[i - 1] + sh + 7 : sec.arp[i] + sh + 12), t, spb * 0.6, 0.025 * v, musicBus);
       }
       seq.next += spb; seq.step++;
@@ -221,13 +249,13 @@ var AU = (() => {
       seq.id = id; seq.song = id ? build(id) : null; seq.sec = 0; seq.step = 0; seq.next = ctx.currentTime + 0.1;
       echoGain.gain.setTargetAtTime(id && TRACKS[id].echo ? 0.3 : 0, ctx.currentTime, 0.1);
     }
-    seq.layer = layer; seq.shift = o.shift || 0; seq.tempo = o.tempo || 1; seq.phase = o.phase || 1;
+    seq.layer = layer; seq.shift = o.shift || 0; seq.tempo = o.tempo || 1; seq.phase = o.phase || 1; seq.deep = o.deep ? 1 : 0;
   }
-  // 生命低於 30%：音樂變悶，心跳加快
-  function lowHp(frac) {
+  // 生命低於 30%：音樂變悶；心跳只在戰鬥中（battle），生命越低越快
+  function lowHp(frac, battle) {
     if (!ctx) return;
     const k = frac > 0 && frac < 0.3 ? 1 - frac / 0.3 : 0;
-    seq.low = k;
+    seq.low = k; seq.beat = !!battle;
     musicLP.frequency.setTargetAtTime(k > 0 ? 2400 - k * 1600 : 18000, ctx.currentTime, 0.2);
   }
   function pause() { if (ctx && ctx.state === 'running') ctx.suspend(); }
