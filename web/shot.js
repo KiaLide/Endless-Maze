@@ -14,7 +14,7 @@
   if (sc === 'respick') { setup('swordsman', 12); G.slot2 = true; G.acc = {idx: A('雙刃徽章'), roll: 1}; G.acc2 = null; refreshHud(); await takeDrop({type: 'acc', item: {idx: A('破軍護符'), roll: 1.05}}, '擊敗了敵人'); return; }
   if (sc === 'reroll') { setup('knight', 10); G.slot2 = false; G.gold = 420; G.acc = {idx: A('城塞之心'), roll: 1}; refreshHud(); const d = makeDrop('boss', 'boss'); d.gold = 135; await takeBossDrop(d, '打倒了頭目！'); return; }
   if (sc === 'rerolled') { setup('knight', 10); G.slot2 = false; G.gold = 420; G.acc = {idx: A('城塞之心'), roll: 1}; refreshHud(); const d = makeDrop('boss', 'boss'); d.gold = 135; later(() => document.querySelector('[data-reroll]').click(), 900); await takeBossDrop(d, '打倒了頭目！'); return; }
-  const slow = () => { const n0 = performance.now(), pn = performance.now.bind(performance); performance.now = () => n0 + (pn() - n0) / 12; window.sleep && (window.sleep = ms => new Promise(r => setTimeout(r, ms * 12))); };
+  const slow = () => { const n0 = performance.now(), pn = performance.now.bind(performance); performance.now = () => n0 + (pn() - n0) / 12; const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => raf(() => f(performance.now())); window.sleep && (window.sleep = ms => new Promise(r => setTimeout(r, ms * 12))); };
   if (sc === 'glow') { setup('wizard', 26); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 16, roll: 1.1}}; await dropGlow(d); return; }
   if (sc === 'glowm') { setup('wizard', 38); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 20, roll: 1.1, myth: true}}; dropGlow(d); return; }
   if (sc === 'clear') { setup('ranger', 10); refreshHud(); await floorClear(); return; }
