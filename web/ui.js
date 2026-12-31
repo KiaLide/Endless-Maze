@@ -19,7 +19,9 @@ const REGION_TRACK = ['forest', 'waterway', 'lava', 'frost', 'abyss', 'castle'];
 function exploreMusic(layer = 0) {
   if (!G) return;
   const r = regionIdx(G.floor), n = r === 5 ? Math.min(4, Math.floor((G.floor - 51) / 10)) : 0;
-  AU.music(REGION_TRACK[r], {layer, shift: n, tempo: 1 + 0.02 * n});
+  // 地區順序每局打亂，越深越緊張改看樓層：第 31～50 層多疊一層高八度琶音，第 41～50 層再快一點
+  const deep = G.floor > 30 && G.floor <= 50, fast = G.floor > 40 && G.floor <= 50 ? 1.05 : 1;
+  AU.music(REGION_TRACK[r], {layer, shift: n, tempo: (1 + 0.02 * n) * fast, deep});
 }
 // 第一次點擊畫面時開啟聲音（瀏覽器規定）
 document.addEventListener('pointerdown', () => { const first = !AU.on; AU.start(); if (first && !G) AU.music('title'); }, {capture: true});
@@ -35,6 +37,25 @@ function equipIcon(type, item, scale = 2) {
   if (type === 'armor') return spr('misc:armor_' + item.set, scale);
   if (type === 'acc') return spr('misc:acc' + item.idx, scale);
   return spr(itemIcon(item), scale);
+}
+// 裝備圖示＋圖示正下方的熔煉刻痕（暗金＝掉落時就有、亮金＝熔煉加上去、暗＝還沒亮）；九格全亮外圈熔鐵光
+// rk：{faint}＝整條淡掉（要被熔掉的新裝備）；{pre: n}＝熔煉後會亮到第 n 格，先預閃
+function ruler(it, rk) {
+  if (!it || it.roll == null) return '';
+  const n = notchOf(it.roll), n0 = Math.min(n, notchOf(it.r0 != null ? it.r0 : it.roll)), pre = rk && rk.pre || 0;
+  let h = ''; for (let i = 0; i < 9; i++) h += `<i class="${i < n0 ? 'a' : i < n ? 'b' : i < pre ? 'pre' : ''}"></i>`;
+  return `<span class="ruler${rk && rk.faint ? ' faint' : ''}" aria-hidden="true">${h}${it.hot ? '<em class="r-hot"></em>' : ''}</span>`;
+}
+function gearIco(type, it, scale = 2, rk) {
+  const full = it && it.roll != null && notchOf(it.roll) >= 9;
+  const res = type === 'acc' && G && accList().includes(it) && resActive().some(r => r.a === ACCS[it.idx].name || r.b === ACCS[it.idx].name);   // 共鳴中：青綠外框光
+  return `<span class="gico${full ? ' molten' : ''}${res ? ' res-on' : ''}">${equipIcon(type, it, scale)}${ruler(it, rk)}</span>`;
+}
+// 新飾品卡片上的鍊環：發現過＝「會和○○共鳴」；沒發現過＝「？」鍊環（都不寫效果）
+function resLine(it) {
+  const p = it && it.idx != null ? resPartner(it.idx) : null; if (!p) return '';
+  if (!codexHas('res', p.r.id)) { const c = codexData(); if (c.resq[p.r.id] == null) { c.resq[p.r.id] = it.idx; try { localStorage.setItem('em-codex', JSON.stringify(c)); } catch (e) {} } }
+  return codexHas('res', p.r.id) ? `<p class="res-line">${chainIco()}會和「${p.other}」共鳴</p>` : `<p class="res-line q">${chainIco(true)}好像會和身上的某件起反應</p>`;
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c])); }
 
@@ -70,7 +91,7 @@ function pickCard(k, type, it, verdict) {
   let sub, line;
   if (type === 'acc') { sub = ACCS[it.idx].style; line = ACC_BRIEF[it.idx] || ''; const nd = accNeed(it.idx); if (nd) line += `<span class="pick-need">${needText(nd)}</span>`; }
   else { const cur = G.weapon; sub = CHAR[it.cls].weapon_type; line = cur ? `會換掉你現在的「${equipName('weapon', cur)}」。` : ''; if (it.tier === 20 || it.myth) line += `附帶神話效果「${MYTHIC[it.cls].name}」。`; }
-  return `<div class="pick-card" data-k="${k}" role="button" tabindex="0"><div class="pick-ic">${equipIcon(type, it, 2)}</div><div class="pick-tx"><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${sub}</small><p>${line}</p>${verdict ? `<p class="pick-v v-${verdict.k}">${verdict.text}</p>` : ''}</div></div>`;
+  return `<div class="pick-card" data-k="${k}" role="button" tabindex="0"><div class="pick-ic">${gearIco(type, it, 2)}</div><div class="pick-tx"><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${sub}</small><p>${line}</p>${verdict ? `<p class="pick-v v-${verdict.k}">${verdict.text}</p>` : ''}${type === 'acc' ? resLine(it) : ''}</div></div>`;
 }
 // 飾品主要效果還用不到時的說明
 function needText(nd) { return nd.skill ? `第 ${nd.floor} 層學會「${nd.skill}」後才會發揮。` : `第 ${nd.floor} 層學會第二個技能後才會發揮。`; }
@@ -83,7 +104,8 @@ async function pickModal(html, label) {
   const choose = c => { if (modalLocked()) return; sel = +c.dataset.k; cards.forEach(x => x.classList.toggle('on', x === c)); if (btn) { btn.disabled = false; btn.textContent = label; } AU.sfx('tap'); };
   cards.forEach(c => { c.onclick = () => choose(c); c.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(c); } }; });
   if (window.__fast) { sel = 0; if (btn) btn.disabled = false; }
-  await done;
+  const v = await done;
+  if (v === 'reroll') return 'reroll';   // 頭目寶物的重抽按鈕
   AU.sfx('buy');
   return sel;
 }
@@ -514,12 +536,133 @@ async function animateMove(dir) {
 }
 
 // ============ HUD ============
+// ---------- 火苗（熱度）：12×16 像素，三格閃動 ----------
+const HEAT_COL = [null, ['#6e2016', '#a8381a', '#d8602a'], ['#c04a1a', '#ff9428', '#ffd34a'], ['#ff9a2a', '#ffe066', '#fff8dc']];
+const FLAME_SVG = {};
+function flameSvg(lv) {
+  if (FLAME_SVG[lv]) return FLAME_SVG[lv];
+  const H = [0, 8, 12, 16][lv], Wm = [0, 3, 4.3, 5.6][lv], col = HEAT_COL[lv];
+  let frames = '';
+  [-0.7, 0.2, 0.9].forEach((wob, f) => {
+    let r = '';
+    for (let h = 0; h < H; h++) {
+      const t = (h + 0.5) / H, cx = 6 + wob * t * t * 2.2;
+      const hw = t < 0.3 ? Wm * (0.78 + 0.22 * t / 0.3) : Wm * Math.pow(Math.max(0, 1 - (t - 0.3) / 0.72), 0.8);
+      for (let x = 0; x < 12; x++) {
+        const d = Math.abs(x + 0.5 - cx); if (d > hw) continue;
+        const c = d <= hw * 0.38 && t < 0.58 ? col[2] : d <= hw * 0.7 && t < 0.82 ? col[1] : col[0];
+        r += `<rect x="${x}" y="${15 - h}" width="1" height="1" fill="${c}"/>`;
+      }
+    }
+    if (lv === 3) [[2 + f % 2, -1 - f], [9 - f % 2, 1 - f * 1.5]].forEach(([x, y]) => { r += `<rect x="${x}" y="${Math.round(y)}" width="1" height="1" fill="#fff2a8"/>`; });
+    frames += `<g class="fl f${f}">${r}</g>`;
+  });
+  return FLAME_SVG[lv] = `<svg viewBox="0 -4 12 20" width="24" height="40" shape-rendering="crispEdges">${frames}</svg>`;
+}
+// 熄滅：三格灰煙往上飄
+function smokeSvg() {
+  let frames = '';
+  [[12, 2.4, 1], [9, 2.2, 0.75], [6, 1.8, 0.45]].forEach(([cy, rr, op], f) => {
+    let r = '';
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 12; x++) { const d = Math.hypot(x + 0.5 - 6 - f * 0.5, y + 0.5 - cy); if (d <= rr) r += `<rect x="${x}" y="${y}" width="1" height="1" fill="${d < rr * 0.5 ? '#a8a2ae' : '#6e6874'}"/>`; }
+    frames += `<g class="sm f${f}" opacity="${op}">${r}</g>`;
+  });
+  return `<svg viewBox="0 -4 12 20" width="24" height="40" shape-rendering="crispEdges">${frames}</svg>`;
+}
+function renderHeat(force) {
+  const el = $('#hud-heat'); if (!el || !G || (el.dataset.busy && !force)) return;
+  const lv = G.heat || 0;
+  if (!force && el.dataset.lv === String(lv)) return;
+  el.dataset.lv = lv; el.innerHTML = lv ? flameSvg(lv) : '';
+}
+function heatFx(k) {
+  const el = $('#hud-heat'); if (!el) return Promise.resolve();
+  if (k === 'out') {   // 熄滅：灰煙，不閃紅、不出聲
+    el.dataset.busy = 1; el.dataset.lv = 0; el.innerHTML = smokeSvg(); el.classList.add('smoke');
+    setTimeout(() => { el.classList.remove('smoke'); delete el.dataset.busy; renderHeat(true); }, 500);
+    hintSoon('heatout', '被大招直接打中，火苗熄了');
+    return Promise.resolve();
+  }
+  if (k === 'up') { renderHeat(true); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); AU.sfx('heatUp', {lv: G.heat}); return Promise.resolve(); }
+  // 用掉：火苗變成一顆火星，飛進地上的掉落光團
+  AU.sfx('heatUse');
+  const a = el.getBoundingClientRect(), v = $('#view-wrap').getBoundingClientRect();
+  el.dataset.lv = 0; el.innerHTML = '';
+  if (window.__fast) return Promise.resolve();
+  const s = document.createElement('i'); s.className = 'heat-spark';
+  s.style.left = (a.left + 8) + 'px'; s.style.top = (a.top + 4) + 'px';
+  document.body.appendChild(s);
+  const dx = v.left + v.width / 2 - a.left - 8, dy = v.top + v.height * 0.62 - a.top - 4;
+  s.animate([{transform: 'translate(0,0)'}, {transform: `translate(${dx * 0.5}px,${dy * 0.5 - 40}px)`}, {transform: `translate(${dx}px,${dy}px)`}], {duration: 320, easing: 'ease-in'});
+  return sleep(320).then(() => s.remove());
+}
+// ---------- 掉落光團：白色核心＋稀有度色外圈，越稀有越大、粒子越多 ----------
+async function dropGlow(d) {
+  const rr = Math.max(0, ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(d.type, d.item)));
+  const myth = rr >= 5 || (d.item && d.item.myth), lv = myth ? 5 : rr;
+  const pal = myth ? RARITY_COLOR['神話'] : RARITY_COLOR[rarityOf(d.type, d.item)];
+  const res = d.type === 'acc' && typeof resPartner === 'function' && resPartner(d.item.idx);
+  const mid = '#' + [1, 3, 5].map(i => Math.round((parseInt(pal.substr(i, 2), 16) + 255) / 2).toString(16).padStart(2, '0')).join('');
+  if (lv >= 3) { AU.sfx('dropRise'); await sleep(200); }
+  if (myth) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: rr});
+  if (window.__fast) return;
+  const wrap = $('#view-wrap'), W = wrap.clientWidth, H = wrap.clientHeight;
+  const c = document.createElement('canvas'); c.className = 'drop-glow';
+  const S = 3, size = 56; c.width = c.height = size; c.style.width = c.style.height = size * S + 'px';
+  c.style.left = (W / 2 - size * S / 2) + 'px'; c.style.top = (H * 0.62 - size * S / 2) + 'px';
+  wrap.appendChild(c);
+  if (myth) { wrap.classList.add('myth-glow'); const v = wrap; v.style.setProperty('--shk', '6px'); v.classList.remove('shake'); void v.offsetWidth; v.classList.add('shake'); }
+  const g = c.getContext('2d'), dur = [200, 280, 360, 440, 520, 600][lv], parts = [0, 2, 4, 6, 9, 12][lv];
+  const R = [5, 6, 7, 8, 9, 11][lv], ring = [2, 2, 3, 3, 4, 5][lv];
+  let skip = false; const tap = () => skip = true; wrap.addEventListener('pointerdown', tap, {once: true});
+  const t0 = performance.now();
+  await new Promise(done => {
+    const frame = now => {
+      const t = Math.min(1, (now - t0) / dur);
+      g.clearRect(0, 0, size, size);
+      const k = t < 0.25 ? t / 0.25 : 1, cx = size / 2, cy = size / 2;
+      const disc = (r, col) => { g.fillStyle = col; for (let y = -r; y <= r; y++) { const w = Math.floor(Math.sqrt(r * r - y * y)); g.fillRect(cx - w, cy + y, w * 2 + 1, 1); } };
+      const r0 = Math.max(1, Math.round(R * k));
+      if (res) disc(r0 + ring + 2, '#5fe0c8');
+      disc(r0 + ring, pal); disc(r0 + Math.ceil(ring / 2), mid);   // 三層實色：稀有度色外環／淺色環／白核
+      disc(Math.max(1, r0 - 1), '#ffffff');
+      g.fillStyle = pal;
+      for (let i = 0; i < parts; i++) { const a = i / parts * Math.PI * 2 + t * 4, rd = r0 + ring + 3 + (i % 2) * 2; g.fillRect(Math.round(cx + Math.cos(a) * rd), Math.round(cy + Math.sin(a) * rd), 1, 1); }
+      if (t >= 1 || skip) { done(); return; }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  wrap.removeEventListener('pointerdown', tap);
+  if (!skip) await sleep(120);
+  c.remove(); wrap.classList.remove('myth-glow');
+}
+
+// 共鳴成立：第一次＝橫幅「共鳴：○○」＋共鳴音，記進圖鑑；之後再成立＝一下很輕的「叮」
+let RES_AFTER = 0;   // 解鎖音結束的時間（共鳴音排在它之後）
+function checkRes() {
+  const now = resActive().map(r => r.id), was = G.resOn || [];
+  const fresh = now.filter(id => !was.includes(id));
+  G.resOn = now;
+  if (!fresh.length) return;
+  const wait = Math.max(500, RES_AFTER - Date.now());
+  setTimeout(() => {
+    for (const id of fresh) {
+      const r = RESONANCES.find(x => x.id === id);
+      if (codexAdd('res', id, 'misc:acc' + accIdx(r.a))) {
+        noteHl('res', '', `發現共鳴「${r.name}」`);
+        AU.sfx('resonate'); flashBanner(`<h2 class="res-h">${chainIco()} 共鳴：${r.name}</h2>`, 1600, 'res');
+      } else AU.sfx('ding');
+    }
+  }, window.__fast ? 0 : wait);
+}
 function refreshHud() {
   if (!G) return;
-  AU.lowHp(G.hp / G.maxHp);
+  renderHeat();
+  if (B && !B.over) AU.lowHp(B.P.hp / B.P.maxHp, true); else AU.lowHp(G.hp / maxHp(), false);
   const r = regionIdx(G.floor);
   $('#hud-floor').textContent = `地下 ${G.floor} 層`;
-  $('#hud-region').textContent = REGIONS[r].name + (G.floor > 50 ? '・無限地城' : '');
+  $('#hud-region').innerHTML = REGIONS[r].name + (G.floor > 50 ? '・無限地城' : '') + bossDots();
   const pips = $('#hud-steps'); pips.innerHTML = '';
   for (let i = 0; i < STEPS_PER_FLOOR; i++) {
     const p = document.createElement('i');
@@ -544,10 +687,13 @@ function refreshHud() {
   if (G.next.skill === 'cdhalf') st.push(chip('下一戰冷卻減半', 'good', TIPS.cdhalf));
   if (G.next.skill === 'cdstart') st.push(chip('下一戰技能冷卻中', 'bad', TIPS.nextCdStart));
   if (G.dropFloor > 0) st.push(chip('裝備保底', 'good', TIPS.dropGuard));
+  for (const r of resActive()) st.push(chip(`共鳴：${r.name}`, 'res', `共鳴「${r.name}」：${r.text}`));
+  checkRes();
   const agg = {};
   G.buffs.forEach(b => { agg[b.stat] = (agg[b.stat] || 0) + b.val; });
   for (const k in agg) if (agg[k]) st.push(chip(`${STAT_NAMES[k]}${agg[k] > 0 ? '↑' : '↓'}`, agg[k] > 0 ? 'good' : 'bad', `${STAT_NAMES[k]}${agg[k] > 0 ? '上升' : '下降'}中（事件效果）。`));
   $('#hud-status').innerHTML = st.join('');
+  codexGear();
   cam.region = r;
   renderRoutes();
 }
@@ -559,8 +705,15 @@ function todayStr() { const d = new Date(), p = n => String(n).padStart(2, '0');
 function initTitle() {
   const row = $('#title-heroes');
   row.innerHTML = CLASSES.map(c => spr('hero:' + c, 1)).join('');
-  $('#scr-title').onclick = () => { dailyMode = null; show('scr-name'); $('#name-input').focus(); };
-  $('#title-daily').onclick = e => { e.stopPropagation(); dailyMode = todayStr(); show('scr-name'); $('#name-input').focus(); };
+  // 有進行中的局：點畫面任何地方＝繼續；開新局要先確認
+  $('#scr-title').onclick = () => { if (!$('#modal').hidden) return; if (readRun()) { continueRun(); return; } dailyMode = null; show('scr-name'); $('#name-input').focus(); };
+  const askDrop = async () => { const R = readRun(); if (!R) return true;
+    return !!await modal(`<div class="banner"><h3>開新局？</h3><p>進行中的那局（地下 ${R.G.floor} 層）會消失，要開新局嗎？</p></div>`, [['開新局', 1, 'primary'], ['取消', 0]], 'center', {cancel: 0}); };
+  const newRun = async daily => { if (!await askDrop()) return; dailyMode = daily; show('scr-name'); $('#name-input').focus(); };
+  $('#title-continue').onclick = e => { e.stopPropagation(); continueRun(); };
+  $('#title-new').onclick = e => { e.stopPropagation(); newRun(null); };
+  $('#title-daily').onclick = e => { e.stopPropagation(); newRun(todayStr()); };
+  $('#title-codex').onclick = e => { e.stopPropagation(); openCodex(); };
   $('#scr-title').onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') $('#scr-title').click(); };
   $('#name-form').onsubmit = e => {
     e.preventDefault();
@@ -574,8 +727,14 @@ function initTitle() {
   $('#car-go').onclick = () => startRun(classesOf(chosenSex)[carIdx].id, dailyMode);
   swipe($('#car-stage'), d => { if (d === 'l') $('#car-next').click(); if (d === 'r') $('#car-prev').click(); });
   $('#title-load').hidden = !hasAnySave();
-  $('#title-load').onclick = e => { e.stopPropagation(); doLoad(true); };
-  renderTitleBest();
+  $('#title-load').onclick = async e => { e.stopPropagation(); if (await askDrop()) doLoad(true); };
+  renderTitleBest(); renderTitleRun();
+}
+function renderTitleRun() {
+  const R = readRun();
+  $('#title-continue').hidden = !R; $('#title-new').hidden = !R; $('.title-tap').hidden = !!R;
+  $('#scr-title').setAttribute('aria-label', R ? '點擊繼續' : '點擊開始');
+  if (R) $('#title-continue').innerHTML = `${spr('hero:' + R.G.cls, 0.7)}<span>繼續・${R.G.daily ? `每日迷宮・地下 ${R.G.floor} 層` : `地下 ${R.G.floor} 層・${CHAR[R.G.cls].class_name}`}</span>`;
 }
 function renderTitleBest() {
   const best = readBest('em-best'), d = readBest('em-daily');
@@ -606,6 +765,7 @@ function renderCarousel(dir = 0) {
 
 // ============ 一局 ============
 async function startRun(cls, daily) {
+  clearRun();
   newGame(playerName, cls, daily);
   G.merchantStep = -1;
   show('scr-game');
@@ -615,7 +775,7 @@ async function startRun(cls, daily) {
   try {
     // 開場說明只在第一次遊玩顯示
     let first = true; try { first = !localStorage.getItem('em-played'); localStorage.setItem('em-played', '1'); } catch (e) {}
-    if (first) await modal(`<div class="banner">${spr('hero:' + cls, 2)}<h2>${REGIONS[0].name}</h2><p>${esc(G.name)}踏進了無盡迷宮。每一步只能選左、前、右。</p><p class="hint">手機：在畫面上往上、左、右滑動。電腦：方向鍵或 W、A、D。</p></div>`, [['出發', 1, 'primary']], 'center');
+    if (first) await modal(`<div class="banner">${spr('hero:' + cls, 2)}<h2>${REGIONS[regionIdx(1)].name}</h2><p>${esc(G.name)}踏進了無盡迷宮。每一步只能選左、前、右。</p><p class="hint">手機：在畫面上往上、左、右滑動。電腦：方向鍵或 W、A、D。</p></div>`, [['出發', 1, 'primary']], 'center');
     // 開局飾品三選一：從本職 5 個流派中隨機抽 3 個
     // 只抽開局就能發揮主要效果的；不夠 3 件才補，卡片上寫明第幾層才有效果
     const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -625,9 +785,18 @@ async function startRun(cls, daily) {
       <div class="pick-list">${opts.map((o, k) => pickCard(k, 'acc', o)).join('')}</div></div>`, '出發');
     withMaxHpChange(() => { G.acc = opts[v]; });
     G.hp = maxHp();
+    writeRun(null);
   } finally { busy = false; }
   refreshHud();
   hintOnce('route', '三條路各寫著會遇到什麼，滑動或點按鈕選一條');
+}
+// 視窗裡的第一次提示：寫在視窗標題下方一行，留到視窗關掉；一個視窗最多一行
+function hintSeen(key) { try { return !!JSON.parse(localStorage.getItem('em-hints') || '{}')[key]; } catch (e) { return true; } }
+function modalHint(key, text) {
+  if (hintSeen(key)) return '';
+  let seen = {}; try { seen = JSON.parse(localStorage.getItem('em-hints') || '{}'); } catch (e) {}
+  seen[key] = 1; try { localStorage.setItem('em-hints', JSON.stringify(seen)); } catch (e) {}
+  return `<p class="mhint"><i>！</i>${text}</p>`;
 }
 // 情境教學：每種提示一輩子只出現一次，2.5 秒後自動消失；stay 的提示留到玩家下一個動作
 function hintOnce(key, text, stay) {
@@ -658,12 +827,14 @@ async function go(dir) {
   if (!rt[dir]) { toast('頭目就在前方，只能直走'); return; }
   busy = true; renderRoutes();
   try {
+    writeRun({step: dir});   // 中斷自動存：記下這一步走哪條路（G 還是走之前的樣子）
     scene.ev = null; scene.mon = null;
     reseed(rt.seed[dir]);
     G.steps = (G.steps || 0) + 1;
     await animateMove(dir);
     await encounter(rt[dir], rt.loot[dir]);
     if (G && G.hp > 0) await afterStep();
+    if (G && G.hp > 0) writeRun(null);
   } finally { busy = false; refreshHud(); }
 }
 
@@ -750,7 +921,13 @@ function renderRoutes() {
     b.setAttribute('aria-label', `${dname[d]}：${t ? ROUTE_INFO[t].name + (loot ? '，戰利品：' + LOOT_INFO[loot] : '') : '不能走'}`);
     b.dataset.tip = t ? ROUTE_INFO[t].tip + (loot && loot !== 'boss' ? `戰利品：${LOOT_INFO[loot]}。` : '') : '頭目就在前方，只能直走。';
   }
+  if (['l', 'f', 'r'].some(d => rt[d] === 'elite')) hintSoon('elite', '精英比較強，但打贏一定掉裝備，而且比較好');
+  const hl = $('#hint-line');
+  if (HINTQ.length && hl && hl.hidden) { const [k, tx] = HINTQ.shift(); hintOnce(k, tx); }
 }
+// 選路畫面的第一次提示：同一步最多一句，已有就延到下一步
+const HINTQ = [];
+function hintSoon(key, text) { if (!hintSeen(key) && !HINTQ.some(q => q[0] === key)) HINTQ.push([key, text]); }
 
 async function afterStep() {
   G.step++;
@@ -764,6 +941,25 @@ async function afterStep() {
   refreshHud();
 }
 
+// ---------- 每段結束時的鉤子：頭目距離、下一個頭目預告 ----------
+// 第 f 層以後（含）的下一個頭目；古堡以後隨機，回傳 null
+function nextBoss(f) {
+  const bf = Math.ceil(f / 5) * 5, r = regionIdx(bf);
+  if (r === 5) return null;
+  const bosses = MONS.filter(m => m.region === REGIONS[r].name && m.rank === '頭目');
+  return bosses[(bf - 1) % 10 < 5 ? 0 : 1] || null;
+}
+const SKULL = on => `<svg class="skull${on ? ' on' : ''}" viewBox="0 0 8 8" width="8" height="8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M2 0h4v1H2zM1 1h6v1H1zM0 2h8v3H0zM1 5h6v1H1zM2 6h1v2H2zM5 6h1v2H5zM3 7h2v1H3z"/><path fill="#140c18" d="M1 3h2v1H1zM5 3h2v1H5zM3 5h2v1H3z"/></svg>`;
+function bossDots() {
+  const pos = (G.floor - 1) % 5, boss = G.floor % 5 === 0, lit = boss ? 4 : pos + 1;
+  return `<span class="bdots" aria-label="${boss ? '頭目就在這一層' : `離頭目還有 ${5 - G.floor % 5} 層`}">${[0, 1, 2, 3].map(i => `<i class="${i < lit ? 'on' : ''}"></i>`).join('')}${SKULL(boss)}</span>`;
+}
+// 預告樣式：遇過＝原圖壓暗＋名字；沒遇過＝剪影＋「？？？」；古堡以後＝「？」
+function monPreview(m, px, named = true) {
+  if (!m) return `<span class="mpv"><b class="bq" style="width:${px}px;height:${px}px">？</b>${named ? '<small>？</small>' : ''}</span>`;
+  const k = 'mon:' + m.name, seen = codexHas('mon', m.name);
+  return `<span class="mpv"><span class="mpv-s">${preview(seen, k, fitScale(k, px))}</span>${named ? `<small>${seen ? m.name : '？？？'}</small>` : ''}</span>`;
+}
 async function floorClear() {
   const passed = G.floor;
   clearBuffs(b => b.dur === 'floor');
@@ -772,19 +968,26 @@ async function floorClear() {
   const h = healPct(0.3);
   G.merchantStep = G.floor % 3 === 0 ? ri(0, STEPS_PER_FLOOR - 2) : -1;
   saveBest();
-  const parts = [`<p>通過地下 ${passed} 層，回復 ${h.healed} 生命。</p>`];
+  const parts = [`<p>通過地下 ${passed} 層${h.healed > 0 ? `，回復 ${h.healed} 生命` : ''}。</p>`];
   const unlockAt = {[SKILL_UNLOCK[1] + 1]: 1, [SKILL_UNLOCK[2] + 1]: 2};
   if (unlockAt[G.floor] != null) {
     const sk = SKILLS[G.cls][unlockAt[G.floor]];
     parts.push(`<p class="unlock">解鎖技能：<b>${sk.name}</b><br><span>${SKILL_BRIEF[G.cls + unlockAt[G.floor]]}</span></p>`);
   }
+  let pv = false;
   if ((G.floor - 1) % 10 === 0 || G.floor === 51) {
     const r = regionIdx(G.floor);
     parts.push(`<p class="region">進入新地區：<b>${REGIONS[r].name}</b>${G.floor === 51 ? '<br><span>無限地城開始了，怪物會越來越強。</span>' : ''}</p>`);
+    const mons = MONS.filter(m => m.region === REGIONS[r].name && m.rank === '基本').slice(0, 3);
+    parts.push(`<div class="bn-row">${mons.map(m => monPreview(m, 40, false)).join('')}<span class="bn-boss">${monPreview(nextBoss(G.floor), 48)}</span></div>`);
+    pv = true;
+  } else if (passed % 5 === 0) {
+    parts.push(`<div class="bn-next"><span>下一個頭目</span>${monPreview(nextBoss(G.floor), 48)}</div>`);
+    pv = true;
   }
   if (G.merchantStep >= 0) parts.push('<p class="hint">這一層會遇到暗商</p>');
   refreshHud();
-  await flashBanner(`<h2>地下 ${G.floor} 層</h2>${parts.join('')}`, unlockAt[G.floor] != null ? 2400 : 1500, unlockAt[G.floor] != null ? 'unlock' : '');
+  await flashBanner(`<h2>地下 ${G.floor} 層</h2>${parts.join('')}`, unlockAt[G.floor] != null || pv ? 2400 : 1500, unlockAt[G.floor] != null ? 'unlock' : '');
 }
 
 // 最佳紀錄：總紀錄 em-best，另外每個職業各記一份 em-best-cls；回傳這次是否破紀錄
@@ -853,6 +1056,7 @@ async function randomEvent() {
   const ev = drawEvent(EVENTS, 'ev', e => (e.req || 0) <= n);
   const ic = evIcon(ev.fx, ev.good, ev.tier);
   scene.ev = ic.key; scene.evTone = ic.tone;
+  codexAdd('ev', ev.id, ic.key);
   const tierName = (ev.good ? GOOD_TIER : BAD_TIER)[ev.tier];
   const res = applyFx(ev.fx, !ev.good);
   refreshHud();
@@ -867,10 +1071,16 @@ async function choiceEvent() {
   const n = unlockedSkills(G.floor);
   const ev = drawEvent(CHOICES, 'ch', e => (e.req || 0) <= n);
   scene.ev = 'misc:ev_choice'; scene.evTone = '';
+  codexAdd('ev', ev.id, 'misc:ev_choice');   // 抉擇事件只記遇過，不記選項和結果
   const tierName = CHOICE_TIER[ev.tier];
-  const i = await modal(`<div class="ev choice"><div class="ev-tag">抉擇・${tierName}</div>
-    <div class="ev-icon">${spr('misc:ev_choice', 2)}</div><h3>${ev.name}</h3><p class="desc">${ev.desc}</p></div>`,
-    ev.opts.map((o, k) => [o[0], k, 'opt']), 'center choice');
+  let i;
+  if (RESUME && RESUME.choice != null) { i = RESUME.choice; RESUME = null; }   // 讀回中斷前按下的選項
+  else {
+    i = await modal(`<div class="ev choice"><div class="ev-tag">抉擇・${tierName}</div>
+      <div class="ev-icon">${spr('misc:ev_choice', 2)}</div><h3>${ev.name}</h3><p class="desc">${ev.desc}</p></div>`,
+      ev.opts.map((o, k) => [o[0], k, 'opt']), 'center choice');
+    patchRun({choice: i});
+  }
   const o = ev.opts[i], [rDesc, rGood, rFx] = rollOutcome(o, choiceFlipped(ev.id, i));
   // 選完先擲骰 0.4 秒再揭曉
   AU.sfx('dice'); if (!window.__fast) await sleep(400);
@@ -896,18 +1106,33 @@ async function doBattle(kind, loot) {
   if (res.result === 'flee') { toast('你逃離了戰鬥'); B = null; refreshHud(); return; }
   // 勝利和掉落合成一張：裝備掉落時直接在比較視窗上方寫勝利；沒有裝備就只飄字
   const win = `打倒了${res.monster.name}，獲得 ${res.gold} 金幣`;
+  if (res.monster.rank === '頭目') noteHl('boss', 'mon:' + res.monster.name, `打倒了${res.monster.name}`);
   const gear = res.drops.filter(d => d.type !== 'item'), items = res.drops.filter(d => d.type === 'item');
+  // 獲勝後的聲音順序：怪物倒下 → 火苗升級 → 火星飛進光團 → 光團＋掉落音 → 視窗
+  if (res.heatUp) { await heatFx('up'); await sleep(150); }
+  if (res.heatUsed) { await heatFx('use'); await sleep(150); }
+  const first = gear[0];
+  if (first && first.type !== 'boss') { await dropGlow(first); GLOWED = first; }
   if (!gear.length) toast(win);
-  for (const d of items) await gainItem(d.item);
-  for (let k = 0; k < gear.length; k++) await takeDrop(gear[k], k === 0 ? win : '');
+  await finishLoot(items.map(d => d.item), gear, win);
+  GLOWED = null;
   B = null; refreshHud();
+  if (res.heatUp === 1) hintSoon('heat', '敵人閃黃光的大招，擋下或躲開，火苗就會變大；長滿時，下一件裝備保底');
+}
+// 戰利品：開掉落視窗前先存一次（中斷後回到同一個掉落視窗）
+let DROP_CTX = null, GLOWED = null;   // GLOWED：已經放過光團和掉落音的那件
+async function finishLoot(items, gear, win) {
+  writeRun({drop: {items, gear, head: win}});
+  for (const id of items) await gainItem(id);
+  for (let k = 0; k < gear.length; k++) { DROP_CTX = {k, gear: gear.slice(k), head: k === 0 ? win : ''}; await takeDrop(gear[k], DROP_CTX.head); }
+  DROP_CTX = null;
 }
 
 // 裝備比較卡片；base 有值時，在數值下方標出與目前裝備的差距
 // 與目前裝備的數值差（▲ 綠、▼ 紅）
 // 非本職裝備的提示
 function offTag(type, it) {
-  if (type === 'weapon' && it.cls !== G.cls) return '<span class="tag warn">非本職：技能效果 ×0.75</span>';
+  if (type === 'weapon' && it.cls !== G.cls) return '<span class="tag warn">非本職：技能變弱</span>';
   if (type === 'acc' && ACCS[it.idx].class_id !== G.cls) return `<span class="tag warn">${offAccWarn(it)}</span>`;
   return '';
 }
@@ -922,19 +1147,18 @@ function deltaHtml(type, it, base, slot) {
   const sa = statsIfEquip(type, it, slot), sb = statsIfEquip(type, base || null, slot);
   const a = Object.fromEntries(keys0.map(k => [k, sa[k]])), b = Object.fromEntries(keys0.map(k => [k, sb[k]]));
   const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => Math.round(((a[k] || 0) - (b[k] || 0)) * 10));
-  return keys.length ? `<p class="delta">${keys.map(k => { const v = (a[k] || 0) - (b[k] || 0); return `<span class="${v > 0 ? 'up' : 'down'}">${STAT_NAMES[k] || k} ${v > 0 ? '▲+' : '▼'}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}</span>`; }).join('')}</p>` : '<p class="delta">數值與目前相同</p>';
+  return keys.length ? `<p class="delta">${keys.map(k => { const v = (a[k] || 0) - (b[k] || 0); return `<span class="${v > 0 ? 'up' : 'down'}">${STAT_NAMES[k] || k} ${v > 0 ? '▲+' : '▼'}${fmtPct(v)}${k === 'crit' || k === 'eva' ? '%' : ''}</span>`; }).join('')}</p>` : '';
 }
-function cmpCard(title, type, it, base, slot) {
+function cmpCard(title, type, it, base, slot, rk) {
   if (!it) return `<div class="cmp-card empty"><div class="cmp-title">${title}</div><p>（無）</p></div>`;
   const r = rarityOf(type, it);
   let extra = '';
-  if (type === 'weapon') { const own = it.cls === G.cls; extra = `<p class="tag ${own ? 'good' : 'warn'}">${CHAR[it.cls].weapon_type}${own ? '・本職' : '・非本職（技能效果 ×0.75）'}</p>${mythicLine(it)}`; }
-  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : `（${offAccWarn(it)}）`}</p><p class="affix">${a.affix}</p>`; }
+  if (type === 'weapon') { const own = it.cls === G.cls; extra = `<p class="tag ${own ? 'good' : 'warn'}">${CHAR[it.cls].weapon_type}${own ? '・本職' : '・非本職：技能變弱'}</p>${mythicLine(it)}`; }
+  if (type === 'acc') { const a = ACCS[it.idx]; extra = `<p class="tag">${a.class_name}・${a.style}${a.class_id === G.cls ? '' : `（${offAccWarn(it)}）`}</p><p class="affix">${ACC_BRIEF[it.idx] || ''}</p>`; }
   if (type === 'armor') extra = `<p class="tag">${ARMOR[it.set][0].set_name}・${ARMOR[it.set][0].type}</p>`;
-  const tierT = type === 'acc' ? '' : `第 ${it.tier} 階・`;
   const delta = base !== undefined && title !== '目前' ? deltaHtml(type, it, base, slot) : '';
-  return `<div class="cmp-card"><div class="cmp-title">${title}</div><div class="cmp-head">${equipIcon(type, it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${tierT}${r}・數值 ${Math.round(it.roll * 100)}%</small></div></div>
-    <p class="sline">${statLine(equipStats(type, it))}</p>${delta}${extra}</div>`;
+  return `<div class="cmp-card"><div class="cmp-title">${title}</div><div class="cmp-head">${gearIco(type, it, 2, rk)}<div><b style="color:${RARITY_COLOR[r]}">${equipName(type, it)}</b><small>${type === 'acc' ? '飾品' : `第 ${it.tier} 階`}</small></div></div>
+    ${delta || `<p class="sline">${statLine(equipStats(type, it))}</p>`}${extra}${type === 'acc' && title !== '目前' && !accList().includes(it) ? resLine(it) : ''}</div>`;
 }
 const curEquip = (type, it) => type === 'weapon' ? G.weapon : type === 'armor' ? G.armor : it ? (accTarget(it) ? G[accTarget(it)] : null) : G.acc;
 
@@ -970,40 +1194,47 @@ function accVerdict(it) {
 }
 // 兩格都滿時的飾品畫面：上方是新的那件（唯一金框），下方兩個飾品欄各一列，按鈕貼在作用的那一列右邊
 // 非本職飾品的警告：鷹眼單片鏡、氣功念珠的詞條只有本職會改防禦，非本職整段無效
-function offAccWarn(it) { return ACC_GUARD_OWN.includes(ACCS[it.idx].name) ? '非本職：這件的詞條無效' : '非本職：詞條效果 ×0.75，跟技能有關的部分無效'; }
-function accLine(it) {
+function offAccWarn(it) { return ACC_GUARD_OWN.includes(ACCS[it.idx].name) ? '非本職：這件的效果不會發揮' : '非本職：效果變弱'; }
+function accLine(it, noStat) {
   const a = ACCS[it.idx], own = a.class_id === G.cls, r = rarityOf('acc', it);
-  return `<div class="cmp-head">${equipIcon('acc', it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName('acc', it)}</b><small>${a.class_name}・${a.style}</small></div></div>
-    <p class="sline">${statLine(equipStats('acc', it))}</p>${own ? '' : `<p class="tag warn">${offAccWarn(it)}</p>`}<p class="affix">${a.affix}</p>`;
+  return `<div class="cmp-head">${gearIco('acc', it, 2)}<div><b style="color:${RARITY_COLOR[r]}">${equipName('acc', it)}</b><small>${a.class_name}・${a.style}</small></div></div>
+    ${noStat ? '' : `<p class="sline">${statLine(equipStats('acc', it))}</p>`}${own ? '' : `<p class="tag warn">${offAccWarn(it)}</p>`}<p class="affix">${ACC_BRIEF[it.idx] || ''}</p>`;
 }
 function accSlotRow(k, it, acts) {
   const other = G[k === 'acc' ? 'acc2' : 'acc'], c = accClash(it, other);
+  const rp = resPartner(it.idx), keep = rp && rp.slot === k;   // 這格和新的那件會起反應：留著它才湊得起來
   const delta = deltaHtml('acc', it, G[k], k).replace('<p class="delta">', '<p class="delta"><span class="dl">換掉後</span>');
-  return `<div class="acc-slot"><div class="acc-info"><div class="acc-lab">${k === 'acc' ? '第一格' : '第二格'}</div>${accLine(G[k])}${delta}
+  return `<div class="acc-slot"><div class="acc-info"><div class="acc-lab">${k === 'acc' ? '第一格' : '第二格'}${keep ? chainIco(!codexHas('res', rp.r.id)) : ''}</div>${accLine(G[k], !!delta)}${delta}
+    ${keep ? '<p class="tag warn keep-warn" hidden>換掉它就湊不起來了</p>' : ''}
     ${isGuardAcc(G[k]) && !isGuardAcc(it) ? '<p class="tag warn">換掉後，防禦變回一般防禦</p>' : ''}
-    ${c ? `<p class="tag warn">換上後和「${equipName('acc', other)}」一起帶，「${equipName('acc', c[0])}」不會發揮</p>` : ''}</div>
-    <div class="acc-btns">${acts.map(([label, v, sub, cls]) => `<button class="btn acc-act ${cls || ''}" data-v="${v}">${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>`;
+    ${c ? `<p class="tag warn">換上後和「${equipName('acc', other)}」一起帶，「${equipName('acc', c[0])}」不會發揮</p>` : ''}
+    ${resActive().filter(r => (r.a === ACCS[G[k].idx].name || r.b === ACCS[G[k].idx].name) && ACCS[it.idx].name !== ACCS[G[k].idx].name).map(r => `<p class="tag warn">換掉後，共鳴「${r.name}」會消失</p>`).join('')}</div>
+    <div class="acc-btns">${acts.map(([label, v, sub, cls]) => `<button class="btn acc-act ${cls || ''}" data-v="${v}"${keep && v === k ? ' data-warn' : ''}>${label}${sub ? `<small>${sub}</small>` : ''}</button>`).join('')}</div></div>`;
 }
 // 熔煉進這件後主數值的變化，例如「防禦 +1」
-function smeltGain(k) {
-  const c = G[k], m = ACCS[c.idx].main_stat, v = accStats({...c, roll: smeltRoll('acc', c)})[m] - accStats(c)[m];
+function smeltGain(k, nw) {
+  const c = G[k], m = ACCS[c.idx].main_stat, r1 = smeltRoll('acc', c), r = nw && nw.hot ? smeltRoll('acc', {...c, roll: r1}) : r1, v = accStats({...c, roll: r})[m] - accStats(c)[m];
   return `${STAT_NAMES[m]} +${fmtPct(v)}${m === 'crit' || m === 'eva' ? '%' : ''}`;
 }
 // mode：{head, title, price, smelt（可以熔煉）, no（「不要」按鈕的字）}；回傳 'acc'、'acc2'、'smelt:acc'、'smelt:acc2' 或 'no'
 async function accSlotModal(it, mode) {
+  const fs = mode.smelt && ACC_SLOTS.some(k => canSmelt('acc', k)) && !hintSeen('m-smelt');
   const rows = ACC_SLOTS.map(k => {
     const acts = [[mode.price ? `付 ${mode.price} 換上` : '換上新的', k, `舊的換成 ${sellValue('acc', G[k])} 金幣`]];
-    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉<br>${smeltGain(k)}`, 'smelt']);
+    if (mode.smelt && canSmelt('acc', k)) acts.push(['熔煉進這件', 'smelt:' + k, `新的吃掉<br>${smeltGain(k, it)}`, 'smelt' + (fs ? ' glow' : '')]);
     return accSlotRow(k, it, acts);
   }).join('');
-  const p = modal(`<div class="cmp acc-pick">${mode.head ? `<p class="win-line">${mode.head}</p>` : ''}<h3>${mode.title}</h3>
-    <div class="acc-new"><div class="acc-lab">新的${mode.price ? `・${mode.price} 金幣` : ''}</div>${accLine(it)}</div>
+  const hint = fs ? modalHint('m-smelt', '熔煉：把新的吃掉，讓身上這件變強') : mode.hint ? modalHint(mode.hint, '挑一件換掉，或熔煉進其中一件') : '';
+  const p = modal(`<div class="cmp acc-pick">${mode.head ? `<p class="win-line">${mode.head}</p>` : ''}<h3>${mode.title}</h3>${hint}
+    <div class="acc-new"><div class="acc-lab">新的${mode.price ? `・${mode.price} 金幣` : ''}</div>${accLine(it)}${resLine(it)}</div>
     <p class="acc-sub">你的飾品欄${mode.price ? `（持有 ${G.gold} 金幣）` : ''}</p>${rows}</div>`, [[mode.no, 'no', 'ghost']], 'wide');
   if (document.activeElement) document.activeElement.blur();
   return p;
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('.acc-act'); if (b && modalResolve && !modalLocked()) { AU.sfx('tap'); modalResolve(b.dataset.v); }
+  const b = e.target.closest('.acc-act'); if (!b || !modalResolve || modalLocked()) return;
+  if (b.hasAttribute('data-warn')) { const w = b.closest('.acc-slot').querySelector('.keep-warn'); if (w && w.hidden) { w.hidden = false; AU.sfx('tap'); return; } }   // 第一次點：先出黃字，再點一次才換
+  AU.sfx('tap'); modalResolve(b.dataset.v);
 });
 // 兩格都滿時問要換掉哪一件；回傳欄位，或 null（不要）
 async function askAccSlot(it, head, price, no = '不要') {
@@ -1014,34 +1245,67 @@ async function askAccSlot(it, head, price, no = '不要') {
 async function takeDrop(d, head = '') {
   if (d.type === 'item') { await gainItem(d.item); return; }
   if (d.type === 'boss') { await takeBossDrop(d, head); return; }
-  { const rr = ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(d.type, d.item));
+  if (d !== GLOWED) { const rr = ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(d.type, d.item));
     if (rr >= 5 || (d.item && d.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
   if (d.type === 'acc' && !accTarget(d.item)) { await takeAccChoose(d, head); return; }
   const slot = d.type === 'acc' ? accTarget(d.item) : null;
   const cur = curEquip(d.type, d.item);
-  const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null);
-  const sv = sellValue(d.type, d.item), vd = verdictOf(d.type, d.item), smeltOk = canSmelt(d.type, slot);
+  const sv = sellValue(d.type, d.item), smeltOk = canSmelt(d.type, slot);
+  let vd = verdictOf(d.type, d.item);
+  const same = cur && !deltaHtml(d.type, d.item, cur, slot);   // 數值完全相同：一樣強，熔煉最划算
+  if (same) vd = {k: 'same', text: '一樣強'};
+  let after = 0; if (smeltOk) { const r1 = smeltRoll(d.type, cur); after = notchOf(d.item.hot ? smeltRoll(d.type, {...cur, roll: r1}) : r1); }
+  const card = (title, type, it) => cmpCard(title, type, it, it === d.item ? cur : null, slot, smeltOk ? (it === d.item ? {faint: 1} : {pre: after}) : null);
+  const firstSmelt = smeltOk && !hintSeen('m-smelt');
   const alt = smeltOk ? ['熔煉', 'smelt'] : [`換成金幣 ${sv}`, 'sell'];
-  const v = await modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>
+  const hint = firstSmelt ? modalHint('m-smelt', '熔煉：把新的吃掉，讓身上這件變強') : cur ? modalHint('m-drop', '綠色▲是變強，紅色▼是變弱') : '';
+  const mp = modal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}<h3>掉落了${{weapon: '武器', armor: '防具', acc: '飾品'}[d.type]}</h3>${hint}
     <p class="verdict v-${vd.k}">${vd.text}</p>
-    <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div>
-    ${smeltOk ? '<p class="desc small">熔煉：新裝備變成材料，讓目前這件更強。</p>' : ''}</div>`,
-    [['裝備', 'equip', vd.k === 'down' ? '' : 'primary'], [alt[0], alt[1], vd.k === 'down' ? 'primary' : '']], 'wide');
+    <div class="cmp-row">${card('目前', d.type, cur)}${card('新的', d.type, d.item)}</div></div>`,
+    [['裝備', 'equip', vd.k === 'down' || (same && smeltOk) ? '' : 'primary'], [alt[0], alt[1], (vd.k === 'down' || (same && smeltOk) ? 'primary' : '') + (same && smeltOk ? ' gold' : '') + (firstSmelt ? ' glow' : '')]], 'wide');
+  if (document.activeElement) document.activeElement.blur();   // 不要讓焦點框看起來像預選了「裝備」
+  const v = await mp;
   if (v === 'equip') equipNew(d.type, d.item, slot);
-  else if (v === 'smelt') { withMaxHpChange(() => smelt(d.type, slot)); toast(`熔煉完成，${equipName(d.type, cur)}變強了`); }
+  else if (v === 'smelt') { const before = {...cur}; withMaxHpChange(() => smelt(d.type, slot, d.item)); await smeltFx(d.type, d.item, before, G[slot || d.type], 'h'); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
   refreshHud();
 }
 // 兩個飾品欄都滿時的掉落：換掉其中一件、熔煉進其中一件（還能變強的才給），或不要（換成金幣）
 async function takeAccChoose(d, head) {
   const sv = sellValue('acc', d.item);
-  const v = await accSlotModal(d.item, {head, title: '掉落了飾品：要換掉哪一件？', smelt: true, no: `不要（換成 ${sv} 金幣）`});
+  const v = await accSlotModal(d.item, {head, title: '掉落了飾品：要換掉哪一件？', smelt: true, no: `不要（換成 ${sv} 金幣）`, hint: 'm-accfull'});
   if (v === 'acc' || v === 'acc2') equipNew('acc', d.item, v);
-  else if (v && v.startsWith('smelt:')) { const sm = v.slice(6); withMaxHpChange(() => smelt('acc', sm)); toast(`熔煉完成，${equipName('acc', G[sm])}變強了`); }
+  else if (v && v.startsWith('smelt:')) { const sm = v.slice(6), before = {...G[sm]}; withMaxHpChange(() => smelt('acc', sm, d.item)); await smeltFx('acc', d.item, before, G[sm], 'v'); }
   else { G.gold += sv; toast(`獲得 ${sv} 金幣`); }
   refreshHud();
 }
+// 熔煉動畫：新裝備縮成光點沿弧線飛進舊裝備，舊圖示白閃一下、刻痕亮起；點一下跳過
+async function smeltFx(type, nw, before, after, dir) {
+  const n0 = notchOf(before.roll), n1 = notchOf(after.roll), full = n1 >= 9;
+  AU.sfx('smelt', {notch: n1, full, two: !!(nw && nw.hot) && n1 - n0 >= 2});
+  if (window.__fast || !document.createElement) { toast(`熔煉完成，${equipName(type, after)}變強了`); return; }
+  const el = document.createElement('div'); el.className = 'smelt-fx ' + dir;
+  el.innerHTML = `<div class="sf-box"><div class="sf-old">${gearIco(type, before, 3)}</div><div class="sf-new">${equipIcon(type, nw, 2)}</div></div><p>${esc(equipName(type, after))}變強了</p>`;
+  $('#app').appendChild(el);
+  let skip = false; el.onclick = () => { skip = true; };
+  const wait = ms => new Promise(r => { const t0 = performance.now(); const f = () => (skip || performance.now() - t0 >= ms) ? r() : requestAnimationFrame(f); f(); });
+  await wait(40); el.classList.add('go');
+  await wait(330);
+  const old = el.querySelector('.sf-old'); old.innerHTML = gearIco(type, after, 3);
+  [...old.querySelectorAll('.ruler i')].forEach((x, i) => { if (i >= n0 && i < n1) x.classList.add('pop'); if (nw && nw.hot && i >= n0 && i < n1) x.classList.add('spk'); });
+  el.classList.add('hit');
+  await wait(full ? 1000 : 700);
+  el.remove();
+}
+// 這局的高光（死亡畫面挑最好的一個）：神話武器 → 第一次發現共鳴 → 傳說裝備 → 打倒頭目
+const HL_RANK = {myth: 4, res: 3, legend: 2, boss: 1};
+function noteHl(k, icon, text) { if (!G) return; if (!G.hl || HL_RANK[k] >= HL_RANK[G.hl.k]) G.hl = {k, icon, text}; }
+function noteGear(type, item) {
+  if (type === 'weapon' && (item.tier === 20 || item.myth)) noteHl('myth', 'wstrip:' + item.cls + '#' + (item.tier - 1), `拿到「${equipName(type, item)}」`);
+  else if (rarityOf(type, item) === '傳說') noteHl('legend', type === 'weapon' ? 'wstrip:' + item.cls + '#' + (item.tier - 1) : type === 'acc' ? 'misc:acc' + item.idx : 'misc:armor_' + item.set, `拿到「${equipName(type, item)}」`);
+}
 function equipNew(type, item, slot) {
+  noteGear(type, item);
   const key = type === 'acc' ? slot || accTarget(item) || 'acc' : type;
   const cur = G[key];
   if (cur) G.gold += sellValue(type, cur);
@@ -1049,15 +1313,49 @@ function equipNew(type, item, slot) {
   toast(cur ? `換上${equipName(type, item)}，舊裝備換成 ${sellValue(type, cur)} 金幣` : `裝備了${equipName(type, item)}`);
 }
 // 頭目獎勵：本職武器，或兩件本職飾品挑一件
+// 頭目寶物重抽：三件全換；武器照一般規則，兩件飾品排除這次出現過的和身上的，本職不夠就從其他職業補
+function rerollBoss(d) {
+  const shown = new Set((d.seen || []).concat(d.options.filter(o => o.type === 'acc').map(o => o.item.idx)));
+  const worn = accList().map(a => a.idx);
+  const own = ownAccPool().filter(i => !shown.has(i) && !worn.includes(i));
+  const other = ACCS.map((a, i) => i).filter(i => ACCS[i].class_id !== G.cls && !shown.has(i) && !worn.includes(i));
+  const pickAcc = () => { const pool = own.length ? own : other; const i = pick(pool); pool.splice(pool.indexOf(i), 1); return i; };
+  G.heatOn = !!d.heat;
+  const w = newWeapon(G.cls, dropTier('boss')), a = pickAcc(), b = pickAcc();
+  const opts = [{type: 'weapon', item: w}, {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}];
+  G.heatOn = false;
+  if (d.heat) opts.forEach(o => { o.item.hot = 1; });
+  if (d.bump) opts.forEach(o => { if (o.item.tier) o.item.tier = Math.min(20, o.item.tier + 1); });
+  d.seen = [...shown]; d.options = opts; d.rerolled = true;
+}
+// 中斷自動存：重抽後把新的三件和扣掉的金幣記進存檔裡的這次掉落
+function patchDrop(d, gold) {
+  try {
+    const r = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); if (!r || !r.pending || !r.pending.drop) return;
+    const k = DROP_CTX ? DROP_CTX.k : 0, g = r.pending.drop.gear;
+    if (g && g[k] && g[k].type === 'boss') g[k] = JSON.parse(JSON.stringify(d));
+    r.G.gold -= gold; localStorage.setItem(RUN_KEY, JSON.stringify(r));
+  } catch (e) {}
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-reroll]'); if (b && !b.disabled && modalResolve && !modalLocked()) modalResolve('reroll'); });
 async function takeBossDrop(d, head) {
   { const rr = Math.max(...d.options.map(o => ['普通', '優良', '稀有', '史詩', '傳說', '神話'].indexOf(rarityOf(o.type, o.item))));
     if (rr >= 5 || d.options.some(o => o.item && o.item.myth)) { AU.sfx('mythic'); vib([80, 60, 160]); } else AU.sfx('drop', {rare: Math.max(0, rr)}); }
   const opened = !G.slot2 && G.floor >= 5;
-  if (opened) { G.slot2 = true; setTimeout(() => AU.sfx('unlock'), 700); }   // 打倒第 5 層頭目：開放第二個飾品欄
-  const cards = d.options.map((o, k) => pickCard(k, o.type, o.item, verdictOf(o.type, o.item))).join('');
+  if (opened) { G.slot2 = true; setTimeout(() => AU.sfx('unlock'), 700); RES_AFTER = Date.now() + 1600; }   // 打倒第 5 層頭目：開放第二個飾品欄
+  const hint = modalHint('m-boss', '不滿意，可以交出這場打到的金幣重抽一次');
+  let flip = false;
   while (true) {
-    const v = await pickModal(`<div class="cmp">${head ? `<p class="win-line">${head}</p>` : ''}${opened ? '<p class="slot-open">第二個飾品欄開放了！之後可以同時帶兩件飾品，兩件一起生效。</p>' : ''}<h3>頭目的寶物</h3><p class="desc small">三件選一件帶走</p>
+    const cards = d.options.map((o, k) => pickCard(k, o.type, o.item, verdictOf(o.type, o.item))).join('');
+    const canRe = !d.rerolled && d.gold > 0 && G.gold >= d.gold;
+    const rb = d.gold > 0 ? `<button class="btn small reroll" data-reroll ${canRe ? '' : 'disabled'}>${d.rerolled ? '已重抽' : '↻ 重抽 <i class="coin"></i>'}</button>` : '';
+    const v = await pickModal(`<div class="cmp${flip ? ' flip' : ''}">${head ? `<p class="win-line">${head}</p>` : ''}${opened ? '<p class="slot-open">第二個飾品欄開放了！之後可以同時帶兩件飾品，兩件一起生效。</p>' : ''}<h3 class="pick-head"><span>頭目的寶物</span>${rb}</h3>${hint}
       <div class="pick-list">${cards}</div></div>`, '拿走');
+    flip = false;
+    if (v === 'reroll') {
+      G.gold -= d.gold; rerollBoss(d); patchDrop(d, d.gold); refreshHud();
+      AU.sfx('reroll'); flip = true; continue;
+    }
     const o = d.options[v];
     let slot = null;
     if (o.type === 'acc' && !accTarget(o.item)) { slot = await askAccSlot(o.item, '', 0, '回去重選'); if (!slot) continue; }
@@ -1097,7 +1395,7 @@ async function merchant() {
       goods.push({...it, price: Math.round(t * 12 * F * disc)});
     }
     { const own = chance(0.5); const pool = ACCS.map((a, i) => i).filter(i => (own ? ACCS[i].class_id === G.cls : ACCS[i].class_id !== G.cls) && !accList().some(a => a.idx === i));
-      goods.push({type: 'acc', item: {idx: pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc)}); }
+      const gift = resGift([], false); goods.push({type: 'acc', item: {idx: gift != null ? gift : pick(pool), roll: rollRoll()}, price: Math.round(150 * F * disc), gift: gift != null}); }   // 夥伴優先
     for (let i = 0; i < 3; i++) { const id = rollItemId('normal').replace(/^(生命|力量|守護|迅捷|慧眼|幻影)之種$/, '中藥水').replace('女神之種', '大藥水'); goods.push({type: 'item', item: id, price: priceOf(id)}); }
     { const r = rnd(); const id = r < 0.05 ? '女神之種' : r < 0.3 ? SEED_NAMES[pick(['hp', 'atk', 'def', 'spd', 'crit', 'eva'])] : r < 0.7 ? rollSpecial('珍品') : pick(['小藥水', '中藥水']); goods.push({type: 'item', item: id, price: priceOf(id)}); }
     return goods;
@@ -1108,6 +1406,7 @@ async function merchant() {
   const refreshCost = () => Math.round(20 * F * Math.pow(2, refreshes));
   let tab = 'buy';
   const shopScroll = {};
+  const shint = modalHint('m-shop', '刷新只換裝備和道具，藥水一直都在');
   while (true) {
     refreshHud();
     const tabs = `<div class="shop-tabs" role="tablist">${[['buy', '購買'], ['sell', '出售']].map(([k, n]) => `<button class="shop-tab${tab === k ? ' on' : ''}" role="tab" aria-selected="${tab === k}" data-tab="${k}">${n}</button>`).join('')}</div>`;
@@ -1118,10 +1417,10 @@ async function merchant() {
       else {
         const a = g.type === 'acc' ? ACCS[g.item.idx] : null;
         const head = a ? `${a.class_name}・${a.style}${a.class_id === G.cls ? '' : '（非本職）'}` : g.type === 'weapon' ? `第 ${g.item.tier} 階・${CHAR[g.item.cls].weapon_type}${g.item.cls === G.cls ? '・本職' : '・非本職'}` : `第 ${g.item.tier} 階・防具`;
-        sub = `<small>${head}</small>${a ? `<small class="affix">${a.affix}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
+        sub = `<small>${head}</small>${a ? `<small class="affix">${ACC_BRIEF[g.item.idx] || ''}</small>` : ''}${a && accNeed(g.item.idx) ? `<small class="pick-need">${needText(accNeed(g.item.idx))}</small>` : ''}${a ? resLine(g.item).replace(/<p class="res-line( q)?">/, '<small class="res-line$1">').replace('</p>', '</small>') : ''}${a && !accTarget(g.item) ? '<small class="vs">兩個飾品欄都滿了，買下時選一件換掉</small>' : `<small class="vs">比目前：</small>${deltaHtml(g.type, g.item, curEquip(g.type, g.item))}`}`;
       }
       const poor = G.gold + (g.type === 'acc' && !accTarget(g.item) ? Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) : 0) < g.price;
-      return `<button class="shop-item${poor ? ' poor' : ''}${g.fixed ? ' fixed' : ''}" data-i="${i}" ${g.sold ? 'disabled' : ''}>${g.type === 'item' ? spr(itemIcon(g.item), 2) : equipIcon(g.type, g.item, 2)}
+      return `<button class="shop-item${poor ? ' poor' : ''}${g.fixed ? ' fixed' : ''}" data-i="${i}" ${g.sold ? 'disabled' : ''}>${g.type === 'item' ? spr(itemIcon(g.item), 2) : gearIco(g.type, g.item, 2)}
         <span class="si-name">${name}${sub}</span><span class="si-price">${g.sold ? '售出' : g.price}</span></button>`;
     }).join('')}</div>
       <button class="btn shop-refresh" data-refresh="1" ${G.gold < refreshCost() ? 'disabled' : ''}>刷新商品（藥水以外）　<b class="gold">${refreshCost()}</b> 金幣</button>`;
@@ -1129,7 +1428,7 @@ async function merchant() {
       <div class="inv-grid">${G.inv.length ? G.inv.map((it, i) => `<button class="slot" data-sellitem="${i}">${spr(itemIcon(it.id), 2)}<span>${it.id} ×${it.n}</span><b class="gold">+${itemSellValue(it.id)}</b></button>`).join('') : '<p class="desc">道具欄是空的</p>'}</div>
       <h4 class="shop-h">裝備</h4>
       <div class="shop-sell">${G.armor ? `<button class="btn small" data-sell="armor">賣掉${equipName('armor', G.armor)} +${sellValue('armor', G.armor)}</button>` : ''}${ACC_SLOTS.map(k => G[k] ? `<button class="btn small" data-sell="${k}">賣掉${equipName('acc', G[k])} +${sellValue('acc', G[k])}</button>` : '').join('')}<p class="desc">武器不能賣（不能空手）。</p></div></div>`;
-    const html = `<div class="shop"><h3>暗商</h3><p class="desc">「要買點什麼嗎？」　持有 <b class="gold">${G.gold}</b> 金幣</p>${tabs}${tab === 'buy' ? buyList : sellList}</div>`;
+    const html = `<div class="shop"><h3>暗商</h3>${shint}<p class="desc">「要買點什麼嗎？」　持有 <b class="gold">${G.gold}</b> 金幣</p>${tabs}${tab === 'buy' ? buyList : sellList}</div>`;
     // 視窗固定，只有商品清單捲動；重畫時保留捲動位置
     const pv = modal(html, [['離開', 'leave', 'primary']], 'wide shopwin', {cancel: 'leave', tapOut: false});
     const sc = $('.shop-scroll'), tb = tab;
@@ -1161,7 +1460,7 @@ async function merchant() {
     // 裝備：先跟目前的比較，再決定要不要買
     let slot = g.type === 'acc' ? accTarget(g.item) : null;
     if (g.type === 'acc' && !slot) { if (G.gold + Math.max(...ACC_SLOTS.map(k => sellValue('acc', G[k]))) < g.price) { toast('金幣不夠，可以到「出售」賣掉用不到的道具'); continue; } slot = await askAccSlot(g.item, `買下飾品：要換掉哪一件？`, g.price); if (!slot) continue;
-      const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy');
+      const back = sellValue('acc', G[slot]); G.gold += back - g.price; g.sold = true; AU.sfx('buy'); if (g.gift) (G.resGift || (G.resGift = [])).push(g.item.idx);
       withMaxHpChange(() => { G[slot] = g.item; }); toast(`換上${equipName('acc', g.item)}，舊飾品換成 ${back} 金幣`); continue; }
     const cur = g.type === 'acc' ? G[slot] : curEquip(g.type), back = cur ? sellValue(g.type, cur) : 0, enough = G.gold + back >= g.price;
     const pick2 = await modal(`<div class="cmp"><h3>${{weapon: '武器', armor: '防具', acc: '飾品'}[g.type]}・${g.price} 金幣</h3>
@@ -1169,7 +1468,7 @@ async function merchant() {
       <p class="desc">${cur ? `買下後，舊裝備自動換成 ${back} 金幣。` : ''}持有 ${G.gold} 金幣${enough ? '' : '，不夠買（可以到「出售」賣掉用不到的道具）'}</p></div>`,
       enough ? [[`買下並裝備（${g.price}）`, 'buy', 'primary'], ['返回', 'back']] : [['返回', 'back', 'primary']], 'wide', {cancel: 'back'});
     if (pick2 !== 'buy') continue;
-    G.gold += back - g.price; g.sold = true; AU.sfx('buy');
+    G.gold += back - g.price; g.sold = true; AU.sfx('buy'); if (g.gift) (G.resGift || (G.resGift = [])).push(g.item.idx);   // 暗商：買下才算送過
     withMaxHpChange(() => { G[g.type === 'acc' ? slot : g.type] = g.item; });
     toast(`換上${equipName(g.type, g.item)}`);
   }
@@ -1188,8 +1487,8 @@ document.addEventListener('click', e => {
 async function openEquip() {
   if (busy && !B) return;
   const s = baseStats(), c = CHAR[G.cls];
-  const row = (label, type, it) => it ? `<div class="eq-row">${equipIcon(type, it, 2)}<div><small>${label}</small><b style="color:${RARITY_COLOR[rarityOf(type, it)]}">${equipName(type, it)}</b>${offTag(type, it)}
-      <span>${type !== 'acc' ? `第 ${it.tier} 階・` : ''}數值 ${Math.round(it.roll * 100)}%・${statLine(equipStats(type, it))}</span>${type === 'acc' ? `<span class="affix">${ACCS[it.idx].affix}</span>${accNeed(it.idx) ? `<span class="pick-need">${needText(accNeed(it.idx))}</span>` : ''}` : ''}${type === 'weapon' ? mythicLine(it, 'span') : ''}</div></div>`
+  const row = (label, type, it) => it ? `<div class="eq-row">${gearIco(type, it, 2)}<div><small>${label}</small><b style="color:${RARITY_COLOR[rarityOf(type, it)]}">${equipName(type, it)}</b>${offTag(type, it)}
+      <span>${type !== 'acc' ? `第 ${it.tier} 階・` : ''}${statLine(equipStats(type, it))}</span>${type === 'acc' ? `<span class="affix">${ACCS[it.idx].affix}</span>${accNeed(it.idx) ? `<span class="pick-need">${needText(accNeed(it.idx))}</span>` : ''}` : ''}${type === 'weapon' ? mythicLine(it, 'span') : ''}</div></div>`
     : `<div class="eq-row empty"><span class="spr-blank"></span><div><small>${label}</small><b>（無）</b></div></div>`;
   const n = unlockedSkills(G.floor);
   const buffs = G.buffs.map(b => `<li class="${b.val > 0 ? 'good' : 'bad'}">${STAT_NAMES[b.stat]} ${b.val > 0 ? '+' : ''}${b.val}%（${{steps: `剩 ${b.left} 步`, floor: '本層內', long: '長時間', next: '下一場戰鬥'}[b.dur]}）</li>`).join('');
@@ -1222,7 +1521,7 @@ async function openInventory(inBattle) {
       [['關閉', null, 'primary']], 'wide', {cancel: null});
     if (v == null) return null;
     if (inBattle) return v;
-    await useItemOutside(v); refreshHud();
+    await useItemOutside(v); refreshHud(); if (!busy && G && G.hp > 0) writeRun(null);
   }
 }
 document.addEventListener('click', e => { const s = e.target.closest('[data-use]'); if (s && modalResolve) modalResolve(+s.dataset.use); });
@@ -1255,15 +1554,33 @@ async function chooseStat() {
 async function gameOver(mon) {
   AU.music(null); AU.lowHp(1); AU.sfx('playerDie'); vib(200);
   const rb = saveBest();
+  clearRun();
   const cause = (B && B.cause) || '攻擊';
   // 死亡後這一局的存檔全部作廢
   for (let i = 1; i <= SAVE_SLOTS; i++) { const s = readSlot(i); if (s && s.G && s.G.saveTag === G.saveTag) try { localStorage.removeItem(saveKey(i)); } catch (e) {} }
   const cname = CHAR[G.cls].class_name, cls = G.cls, daily = G.daily;
-  const prev = rb.clsBest;
-  const v = await modal(`<div class="banner over"><h2>倒下了</h2><p class="cause">被${esc(mon.name)}的${esc(cause)}打倒</p>
-    ${rb.newCls ? '<p class="new-rec">新紀錄</p>' : ''}
-    <dl class="stats"><div><dt>到達</dt><dd>地下 ${G.floor} 層</dd></div><div><dt>${esc(cname)}最佳</dt><dd>${rb.newCls ? `地下 ${G.floor} 層` : `地下 ${prev.floor} 層`}</dd></div></dl></div>`,
-    [['同職業再來', 'again', 'primary'], ['換職業', 'cls'], ['回到標題', 'title']], 'center choice');
+  const prev = rb.clsBest, best = rb.newCls || !prev ? G.floor : prev.floor;
+  // 死在頭目手上：死因下面一條細生命條
+  const bossBar = mon.rank === '頭目' ? `<div class="ov-boss">${spr('mon:' + mon.name, fitScale('mon:' + mon.name, 20))}<div class="ov-bar"><i style="width:${Math.max(2, Math.round(100 * Math.max(0, mon.hp) / mon.maxHp))}%"></i></div></div>` : '';
+  // 進度條：起點第 1 層，終點＝下一個地區的入口；第 51 層以後＝下一個頭目層
+  const f = G.floor, end = f <= 50 ? Math.floor((f - 1) / 10) * 10 + 11 : Math.ceil(f / 5) * 5;
+  const span = Math.max(1, end - 1), at = Math.min(1, (f - 1) / span), bAt = Math.min(1, (best - 1) / span);
+  const endMon = end <= 50 ? MONS.filter(m => m.region === REGIONS[regionIdx(end)].name && m.rank === '頭目')[0] : null;
+  const prog = `<div class="ov-prog" style="--at:${at}"><div class="ov-track"><i class="ov-fill"></i></div>
+    <span class="ov-me${rb.newCls ? ' rec' : ''}" style="left:${at * 100}%"><b>${f}</b></span>
+    ${rb.newCls ? '' : `<span class="ov-flag" style="left:${bAt * 100}%" title="${esc(cname)}最佳">⚑ ${best}${best > end ? ' →' : ''}</span>`}
+    <span class="ov-end">${monPreview(endMon, 32, false)}<small>${end}</small></span></div>`;
+  // 高光＋新點亮
+  const lit = (G.newLit || []).slice(0, 5), more = (G.newLit || []).length > 5;
+  const hl = G.hl ? `<span class="ov-hl">${G.hl.k === 'res' ? chainIco() : iconOf(G.hl.icon, fitScale(G.hl.icon.split('#')[0], 20))}<span style="color:${{myth: RARITY_COLOR['神話'], legend: RARITY_COLOR['傳說'], res: '#5fe0c8', boss: '#ffd34a'}[G.hl.k] || ''}">${esc(G.hl.text)}</span></span>` : '';
+  const nl = lit.length ? `<span class="ov-lit">${lit.map(k => iconOf(k, fitScale(k.split('#')[0], 20))).join('')}${more ? '<b>…</b>' : ''}</span>` : '';
+  const row = hl || nl ? `<div class="ov-row">${hl}${hl && nl ? '<i class="ov-sep"></i>' : ''}${nl}</div>` : '';
+  const done = modal(`<div class="banner over"><h2>倒下了</h2><p class="cause">被${esc(mon.name)}的${esc(cause)}打倒</p>${bossBar}
+    ${rb.newCls ? '<p class="new-rec">新紀錄</p>' : ''}${prog}${row}</div>`,
+    [['同職業再來', 'again', 'primary'], ['換職業', 'cls'], ['回到標題', 'title']], 'center choice over-v');
+  { const p = $('#modal-body .ov-prog'); if (p) p.onclick = () => p.classList.add('done'); }
+  if (lit.length) setTimeout(() => AU.sfx('ding'), 1200);
+  const v = await done;
   G = null; B = null; scene.mon = null;
   if (v === 'again') { show('scr-game'); await startRun(cls, daily); return; }
   if (v === 'title') { backToTitle(); return; }
@@ -1272,7 +1589,7 @@ async function gameOver(mon) {
 
 
 // ---------- 說明頁 ----------
-const HELP_TABS = [['basic', '操作'], ['battle', '戰鬥'], ['class', '職業'], ['skill', '技能'], ['status', '狀態'], ['body', '體質'], ['weapon', '武器'], ['acc', '飾品'], ['item', '道具'], ['event', '事件']];
+const HELP_TABS = [['basic', '操作'], ['battle', '戰鬥'], ['class', '職業'], ['skill', '技能'], ['status', '狀態'], ['body', '體質'], ['weapon', '裝備'], ['acc', '飾品'], ['item', '道具'], ['event', '事件']];
 function helpBody(tab) {
   const dl = rows => `<dl class="help-dl">${rows.map(([t, d]) => `<div><dt>${t}</dt><dd>${d}</dd></div>`).join('')}</dl>`;
   if (tab === 'basic') return dl([
@@ -1318,7 +1635,11 @@ function helpBody(tab) {
         dl(SKILLS[c].map((s, i) => [`${s.name}<small>${unlockText(i)}・CD ${s.cd}</small>`, `${SKILL_BRIEF[c + i]}<br><span class="formula">${s.text}</span>`])) +
         `<p class="hint">被動・${CHAR[c].passive.name}：${CHAR[c].passive.effect}</p>`).join('');
   }
-  if (tab === 'weapon') return '<p class="hint">任何職業都能拿任何武器，非本職武器的技能效果 ×0.75。第 20 階的神話武器各有一個特殊效果，這個效果不受非本職影響，可以拿來跟其他職業混搭。</p>' +
+  if (tab === 'weapon') return dl([
+      ['熔煉', '掉落同一類的新裝備時，可以把新的吃掉，讓身上這件變強，圖示下面的刻痕多亮一格。九格全亮就是最好，裝備外圈會發出熔鐵的光。飾品熔煉保證主數值變高。'],
+      ['刻痕', '暗金色的是掉落時就有的，亮金色的是熔煉加上去的。'],
+      ['名字的顏色', '從灰、綠、藍、紫、橘到紅，越後面越好。'],
+    ]) + '<p class="hint">任何職業都能拿任何武器，非本職武器的技能效果 ×0.75。第 20 階的神話武器各有一個特殊效果，這個效果不受非本職影響，可以拿來跟其他職業混搭。</p>' +
     dl(CLASSES.map(c => [`${WEAPON[c][19].name}<small>${CHAR[c].weapon_type}・${MYTHIC[c].name}</small>`, MYTHIC[c].text]));
   if (tab === 'event') return dl([
     ['一般事件', '走到某一步時自動發生，分好事與壞事。'],
@@ -1336,7 +1657,7 @@ function helpBody(tab) {
     dl(Object.keys(BODY).map(b => [b, bodyTip(b).replace(/^[^：]+：/, '')]));
   if (tab === 'acc') return CLASSES.map(c => `<h4 class="help-h">${CHAR[c].class_name}</h4>` +
     dl(ACCS.filter(a => a.class_id === c).map(a => [`${a.style}<small>${a.name}</small>`, a.affix]))).join('') +
-    '<p class="hint">飾品任何職業都能裝備；非本職時，跟技能有關的效果無效，其餘效果較弱。打倒第 5 層頭目後開放第二個飾品欄，兩件一起生效；會改掉防禦的飾品一次只能帶一件。</p>';
+    '<p class="hint">飾品任何職業都能裝備；非本職時，跟技能有關的效果無效，其餘效果較弱。打倒第 5 層頭目後開放第二個飾品欄，兩件一起生效；會改掉防禦的飾品一次只能帶一件。</p><p class="hint">共鳴：某些兩件飾品一起帶，會多出一個效果，飾品圖示和狀態列會亮青綠色；卡片上的青綠鍊環表示這件會和身上的某件起反應。發現過的組合記在圖鑑。</p>';
   if (tab === 'item') {
     const SP = {stun: '打斷敵人的蓄力或強力攻擊，讓牠跳過下一次行動（頭目只會被打斷）。', escape: '逃離戰鬥，沒有掉落；頭目戰不能用。',
       fire: '造成無視防禦的火焰傷害，並讓敵人灼燒。', ice: '凍結敵人；精英可能抵抗、頭目免疫，這時改為減速。', cure: '解除所有負面狀態並回復少量生命。',
@@ -1367,6 +1688,147 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-help
 // ============ 設定、存檔、讀取 ============
 const SAVE_SLOTS = 3;
 const saveKey = i => 'em-save-' + i;
+// ---------- 中斷自動存（em-run，一格，不佔手動 3 格） ----------
+// pending：{step: 方向, choice: 抉擇選項} 這一步走到一半；{drop: {items, gear, head}} 掉落視窗還沒選完
+const RUN_KEY = 'em-run';
+let RESUME = null;
+function writeRun(pending) {
+  if (!G) return;
+  try { localStorage.setItem(RUN_KEY, JSON.stringify({v: 1, time: Date.now(), rng: RNG_S, pending: pending || null, G})); } catch (e) {}
+}
+function patchRun(p) {
+  try { const r = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); if (!r || !r.pending) return; Object.assign(r.pending, p); localStorage.setItem(RUN_KEY, JSON.stringify(r)); } catch (e) {}
+}
+function readRun() { try { const r = JSON.parse(localStorage.getItem(RUN_KEY) || 'null'); return r && r.G && r.G.hp > 0 ? r : null; } catch (e) { return null; } }
+function clearRun() { try { localStorage.removeItem(RUN_KEY); } catch (e) {} }
+// 切到背景時把目前的局存起來（不在一步之中時）
+function idleSave() { if (G && !busy && G.hp > 0 && !$('#scr-game').hidden && !(B && !B.over)) writeRun(null); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) idleSave(); });
+window.addEventListener('pagehide', idleSave);
+async function continueRun() {
+  const R = readRun(); if (!R) return false;
+  newGame(R.G.name, R.G.cls, R.G.daily);
+  Object.assign(G, R.G);
+  if (R.G.regionOrder === undefined) G.regionOrder = null;
+  normalizeInv();
+  RNG_S = R.rng >>> 0;
+  B = null; busy = false; scene.mon = null; scene.ev = null; scene.monDead = 0;
+  playerName = G.name;
+  show('scr-game'); setMode('explore'); refreshHud();
+  const p = R.pending;
+  if (p && p.drop) {
+    busy = true;
+    try {
+      await finishLoot(p.drop.items || [], p.drop.gear || [], p.drop.head || '');
+      if (G && G.hp > 0) await afterStep();
+      if (G && G.hp > 0) writeRun(null);
+    } finally { busy = false; refreshHud(); }
+  } else if (p && p.step) {
+    RESUME = {choice: p.choice};
+    await go(p.step);
+    RESUME = null;
+  }
+  return true;
+}
+// ---------- 圖鑑（em-codex：和存檔分開，死了不刪；也是預告「遇過／沒遇過」的依據） ----------
+let CODEX = null;
+function codexData() {
+  if (!CODEX) { try { CODEX = JSON.parse(localStorage.getItem('em-codex') || '{}') || {}; } catch (e) { CODEX = {}; } }
+  for (const k of ['mon', 'ev', 'acc', 'myth', 'res', 'resq']) CODEX[k] = CODEX[k] || {};   // resq：在卡片上看過「？」的共鳴（記下看到的那件）
+  return CODEX;
+}
+function codexHas(cat, key) { return !!codexData()[cat][key]; }
+// 新點亮的記在這局（死亡畫面結算一次），局中不跳任何提示
+function codexAdd(cat, key, icon) {
+  const c = codexData(); if (c[cat][key]) return false;
+  c[cat][key] = 1; try { localStorage.setItem('em-codex', JSON.stringify(c)); } catch (e) {}
+  if (G && icon) (G.newLit = G.newLit || []).push(icon);
+  return true;
+}
+// 圖示代號：'key' 或 'key#frame'
+function iconOf(spec, scale) { const [k, f] = String(spec).split('#'); return spr(k, scale, +f || 0); }
+function codexGear() {
+  if (!G) return;
+  for (const a of accList()) codexAdd('acc', String(a.idx), 'misc:acc' + a.idx);
+  if (G.weapon && (G.weapon.tier === 20 || G.weapon.myth)) codexAdd('myth', G.weapon.cls, 'wstrip:' + G.weapon.cls + '#' + (G.weapon.tier - 1));
+}
+// 沒遇過的剪影：深灰紫填色＋1px 古銅外框（透明度門檻拉高、去掉零散點）
+const SIL = {};
+function silhouette(key, scale = 1, frame = 0) {
+  const a = DATA.atlas[key]; if (!a) return '';
+  let [x, y, w, h] = a; if (key.startsWith('wstrip:')) { x += frame * 32; w = 32; }
+  const id = key + '#' + frame;
+  if (SIL[id] === undefined) {
+    SIL[id] = null;
+    try {
+      const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
+      g.drawImage(ATLAS, x, y, w, h, 0, 0, w, h);
+      const d = g.getImageData(0, 0, w, h), px = d.data, on = new Uint8Array(w * h), keep = new Uint8Array(w * h);
+      const at = (X, Y, arr) => X >= 0 && Y >= 0 && X < w && Y < h && arr[Y * w + X];
+      for (let i = 0; i < w * h; i++) on[i] = px[i * 4 + 3] > 160 ? 1 : 0;
+      for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) if (on[Y * w + X]) keep[Y * w + X] = (at(X + 1, Y, on) + at(X - 1, Y, on) + at(X, Y + 1, on) + at(X, Y - 1, on)) >= 2 ? 1 : 0;
+      for (let Y = 0; Y < h; Y++) for (let X = 0; X < w; X++) {
+        const i = Y * w + X, o = i * 4;
+        if (!keep[i]) { px[o + 3] = 0; continue; }
+        const edge = !(at(X + 1, Y, keep) && at(X - 1, Y, keep) && at(X, Y + 1, keep) && at(X, Y - 1, keep) && at(X + 2, Y, keep) && at(X - 2, Y, keep) && at(X, Y + 2, keep) && at(X, Y - 2, keep));   // 外框 2 格
+        const col = edge ? [0xb0, 0x92, 0x58] : [0x4b, 0x3f, 0x63];
+        px[o] = col[0]; px[o + 1] = col[1]; px[o + 2] = col[2]; px[o + 3] = 255;
+      }
+      g.putImageData(d, 0, 0); SIL[id] = c.toDataURL();
+    } catch (e) {}
+  }
+  if (!SIL[id]) return spr(key, scale, frame, 'sil-off');
+  return `<img class="spr sil" src="${SIL[id]}" style="width:${w * scale}px;height:${h * scale}px" alt="">`;
+}
+// 遇過＝原圖壓暗；沒遇過＝剪影
+function preview(seen, key, scale = 1, frame = 0) { return seen ? spr(key, scale, frame, 'dim25') : silhouette(key, scale, frame); }
+const fitScale = (key, px) => { const a = DATA.atlas[key]; return a ? px / Math.max(key.startsWith('wstrip:') ? 32 : a[2], a[3]) : 1; };
+// 9×9 青綠鍊環（共鳴）；q＝中間換成「？」
+// 鍊環：兩個斜扣的橢圓環（11×7），左環在第一個交叉壓在上面；「？」版右環換成問號
+function chainIco(q, gray) {
+  return `<svg class="chain" viewBox="0 0 11 7" width="22" height="14" shape-rendering="crispEdges" aria-hidden="true">${(q
+    ? '<path fill="#5fe0c8" d="M0 1h1v1h-1zM0 2h1v1h-1zM0 3h1v1h-1zM1 0h1v1h-1zM1 4h1v1h-1zM2 0h1v1h-1zM2 4h1v1h-1zM3 0h1v1h-1zM3 4h1v1h-1zM4 0h1v1h-1zM4 4h1v1h-1zM5 1h1v1h-1zM5 2h1v1h-1zM5 3h1v1h-1z"/><path fill="#8a7aa0" d="M6 1h1v1h-1zM7 0h1v1h-1zM8 0h1v1h-1zM8 4h1v1h-1zM8 6h1v1h-1zM9 0h1v1h-1zM9 3h1v1h-1zM10 1h1v1h-1zM10 2h1v1h-1z"/>'
+    : '<path fill="#5fe0c8" d="M0 1h1v1h-1zM0 2h1v1h-1zM0 3h1v1h-1zM1 0h1v1h-1zM1 4h1v1h-1zM2 0h1v1h-1zM2 4h1v1h-1zM3 0h1v1h-1zM3 4h1v1h-1zM4 0h1v1h-1zM5 1h1v1h-1zM5 2h1v1h-1zM5 3h1v1h-1z"/><path fill="#3fb09c" d="M4 3h1v1h-1zM4 4h1v1h-1zM4 5h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM7 2h1v1h-1zM7 6h1v1h-1zM8 2h1v1h-1zM8 6h1v1h-1zM9 2h1v1h-1zM9 6h1v1h-1zM10 3h1v1h-1zM10 4h1v1h-1zM10 5h1v1h-1z"/>').replace(/fill="#[0-9a-f]+"/g, m => gray ? 'fill="#4a4058"' : m)}</svg>`;
+}
+const accIdx = name => ACCS.findIndex(a => a.name === name);
+const CODEX_TABS = [['mon', '怪物'], ['ev', '事件'], ['acc', '飾品'], ['myth', '神話'], ['res', '共鳴']];
+function codexBody(tab) {
+  const c = codexData();
+  let items = [], body = '';
+  if (tab === 'mon') {
+    items = MONS.map(m => c.mon[m.name]);
+    body = `<div class="cx-grid">${MONS.map(m => { const k = 'mon:' + m.name, sc = fitScale(k, 40);
+      return `<div class="cx-cell">${c.mon[m.name] ? spr(k, sc) : silhouette(k, sc)}<span>${c.mon[m.name] ? esc(m.name) : '？？？'}</span></div>`; }).join('')}</div>`;
+  } else if (tab === 'ev') {
+    const all = [...EVENTS, ...CHOICES];
+    items = all.map(e => c.ev[e.id]);
+    body = `<ul class="cx-list">${all.map(e => `<li class="${c.ev[e.id] ? '' : 'off'}">${c.ev[e.id] ? esc(e.name) : '？？？'}</li>`).join('')}</ul>`;
+  } else if (tab === 'acc') {
+    items = ACCS.map((a, i) => c.acc[i]);
+    body = `<div class="cx-grid">${ACCS.map((a, i) => `<div class="cx-cell">${c.acc[i] ? spr('misc:acc' + i, 1.25) : silhouette('misc:acc' + i, 1.25)}<span>${c.acc[i] ? esc(a.name) : '？？？'}</span></div>`).join('')}</div>`;
+  } else if (tab === 'myth') {
+    items = CLASSES.map(k => c.myth[k]);
+    body = `<div class="cx-grid">${CLASSES.map(k => `<div class="cx-cell">${c.myth[k] ? spr('wstrip:' + k, 1.25, 19) : silhouette('wstrip:' + k, 1.25, 19)}<span>${CHAR[k].class_name}</span></div>`).join('')}</div>`;
+  } else {
+    items = RESONANCES.map(r => c.res[r.id]);
+    body = `<ul class="cx-res">${RESONANCES.map(r => c.res[r.id]
+      ? `<li><span class="cx-pair">${spr('misc:acc' + accIdx(r.a), 1)}${chainIco()}${spr('misc:acc' + accIdx(r.b), 1)}</span><span><b>${r.name}</b><small>${r.a}＋${r.b}${r.cls ? `・只有${CHAR[r.cls].class_name}` : ''}</small><small>${r.text}</small></span></li>`
+      : c.resq[r.id] != null
+      ? `<li class="off"><span class="cx-pair cx-q">${spr('misc:acc' + c.resq[r.id], 1)}${chainIco(true, true)}？</span><span><b>？？？</b></span></li>`
+      : `<li class="off"><span class="cx-pair cx-q">？${chainIco(true, true)}？</span><span><b>？？？</b></span></li>`).join('')}</ul>`;
+    return `<div class="cx-bar seg">${RESONANCES.map(r => `<i class="${c.res[r.id] ? 'on' : ''}"></i>`).join('')}</div>${body}`;   // 15 小段，發現的亮青綠
+  }
+  const pct = items.length ? items.filter(Boolean).length / items.length : 0;
+  return `<div class="cx-bar"><i style="width:${(pct * 100).toFixed(1)}%"></i></div>${body}`;
+}
+async function openCodex() {
+  let tab = 'mon';
+  while (true) {
+    const v = await modal(`<div class="help codex"><h3>圖鑑</h3><div class="help-tabs cx-tabs" role="tablist">${CODEX_TABS.map(([k, n]) => `<button class="help-tab${k === tab ? ' on' : ''}" role="tab" aria-selected="${k === tab}" data-help="cx:${k}">${n}</button>`).join('')}</div><div class="help-body">${codexBody(tab)}</div></div>`, [['返回', 0, 'primary']], 'wide', {cancel: 0});
+    if (typeof v === 'string' && v.startsWith('help:cx:')) { tab = v.slice(8); continue; }
+    return;
+  }
+}
 function readSlot(i) { try { return JSON.parse(localStorage.getItem(saveKey(i)) || 'null'); } catch (e) { return null; } }
 function hasAnySave() { for (let i = 1; i <= SAVE_SLOTS; i++) if (readSlot(i)) return true; return false; }
 function fmtTime(t) { const d = new Date(t), p = n => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; }
@@ -1392,12 +1854,14 @@ function loadGame(i) {
   const s = readSlot(i); if (!s || !s.G) return false;
   newGame(s.G.name, s.G.cls);
   Object.assign(G, s.G);        // 以新局的預設值補齊舊存檔缺少的欄位
+  if (s.G.regionOrder === undefined) G.regionOrder = null;   // 舊存檔：地區照原本的順序
   if (s.G.slot2 === undefined && G.floor > 5) G.slot2 = true;   // 舊存檔：已過第 5 層頭目就開放第二個飾品欄
   normalizeInv();
   B = null; busy = false; scene.mon = null; scene.ev = null; scene.monDead = 0;
   playerName = G.name;
   show('scr-game'); setMode('explore'); refreshHud();
   $('#log').textContent = `讀取存檔：地下 ${G.floor} 層`;
+  writeRun(null);
   return true;
 }
 async function doSave() {
@@ -1412,7 +1876,7 @@ async function doLoad(fromTitle) {
   const i = await pickSlot('讀取'); if (!i) return false;
   if (!readSlot(i)) { toast('這個欄位是空的'); return false; }
   if (!fromTitle) {
-    const ok = await modal('<div class="banner"><h3>讀取存檔？</h3><p>目前沒有存檔的進度會遺失。</p></div>', [['讀取', 1, 'primary'], ['取消', 0]], 'center', {cancel: 0});
+    const ok = await modal('<div class="banner"><h3>讀取存檔？</h3><p>目前這一局會換成存檔裡的那一局。</p></div>', [['讀取', 1, 'primary'], ['取消', 0]], 'center', {cancel: 0});
     if (!ok) return false;
   }
   if (!loadGame(i)) { toast('存檔損毀，無法讀取'); return false; }
@@ -1422,7 +1886,7 @@ async function doLoad(fromTitle) {
 function backToTitle() {
   G = null; B = null; busy = false; scene.mon = null; scene.ev = null;
   $('#title-load').hidden = !hasAnySave();
-  renderTitleBest();
+  renderTitleBest(); renderTitleRun();
   AU.lowHp(1); AU.music('title');
   show('scr-title');
 }
@@ -1462,11 +1926,7 @@ async function openSettings() {
       if (v === 'save') { await doSave(); continue; }
       if (v === 'load') { if (await doLoad(false)) return; continue; }
       if (v === 'help') { await openHelp(); continue; }
-      if (v === 'title') {
-        const ok = await modal('<div class="banner"><h3>回到標題？</h3><p>目前沒有存檔的進度會遺失。</p></div>', [['回到標題', 1, 'primary'], ['取消', 0]], 'center', {cancel: 0});
-        if (ok) { backToTitle(); return; }
-        continue;
-      }
+      if (v === 'title') { writeRun(null); backToTitle(); return; }   // 這一局會自動留著，標題畫面可以繼續
       return;
     }
   } finally { busy = false; }
@@ -1477,6 +1937,7 @@ let actResolve = null;
 const UI = {
   async battleBegin(B) {
     scene.mon = 'mon:' + B.E.name; scene.monDead = 0;
+    if (MONS.some(m => m.name === B.E.name)) codexAdd('mon', B.E.name, 'mon:' + B.E.name);
     // 一般戰在同一首曲子疊鼓與低音，精英多一層；頭目換專屬曲（中頭目／區域頭目／古堡頭目）
     if (B.E.rank === '頭目') { AU.sfx('bossIn'); AU.music(G.floor > 50 ? 'boss3' : G.floor % 10 === 0 ? 'boss2' : 'boss1', {phase: 1}); }
     else exploreMusic(B.E.rank === '精英' ? 2 : 1);
@@ -1490,7 +1951,7 @@ const UI = {
   },
   battleRefresh(B) {
     const {P, E} = B;
-    AU.lowHp(P.hp / P.maxHp);
+    AU.lowHp(P.hp / P.maxHp, true);
     if (E.rank === '頭目' && E.hp > 0) AU.music(G.floor > 50 ? 'boss3' : G.floor % 10 === 0 ? 'boss2' : 'boss1', {phase: E.hp / E.maxHp > 0.66 ? 1 : E.hp / E.maxHp > 0.33 ? 2 : 3});
     $('#bt-hp').style.width = (100 * E.hp / E.maxHp) + '%';
     $('#bt-hptext').textContent = `${E.hp} / ${E.maxHp}`;
@@ -1642,6 +2103,7 @@ const UI = {
   weakHit() { hintOnce('weak', '打中弱點：傷害提高，還會削減破防值'); },
   comboBreak() { hintOnce('combobreak', '被攻擊打中就會中斷連擊，閃開或先打倒敵人才能保住'); },
   breakFx() { scene.breakFx = 1; },
+  heatFx,
   enemyAttackAnim() { scene.special = 0.5; },
   enemySpecial() { scene.special = 1; },
   skillBanner(name) { AU.sfx('skill'); const b = $('#skill-banner'); b.textContent = name; b.hidden = false; b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); setTimeout(() => b.hidden = true, 900); },

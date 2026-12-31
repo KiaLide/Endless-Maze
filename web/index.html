@@ -19,10 +19,15 @@
       <h1>無盡迷宮</h1>
       <div id="title-heroes" class="title-heroes"></div>
       <p class="title-tap">點擊畫面開始</p>
-      <button id="title-load" class="btn" hidden>讀取存檔</button>
-      <button id="title-daily" class="btn">每日迷宮</button>
+      <button id="title-continue" class="btn primary title-cont" hidden></button>
+      <div class="title-btns">
+        <button id="title-new" class="btn" hidden>新的一局</button>
+        <button id="title-daily" class="btn">每日迷宮</button>
+        <button id="title-codex" class="btn">圖鑑</button>
+        <button id="title-load" class="btn" hidden>讀取存檔</button>
+      </div>
       <p id="title-best" class="title-best"></p>
-      <p class="title-ver">網頁測試版 v2.1・怪物與場景為暫定素材</p>
+      <p class="title-ver">測試版 v1.0.39・怪物與場景為暫定素材</p>
     </div>
   </section>
 
@@ -67,7 +72,7 @@
         </nav>
       </div>
       <div id="hud-steps" class="steps" aria-label="本層進度"></div>
-      <div class="hp"><i class="hp-label">HP</i><div class="hp-track"><div id="hp-fill" class="hp-fill"></div></div><span id="hp-text">0 / 0</span></div>
+      <div class="hp"><i id="hud-heat" class="heat" data-tip="火苗：敵人閃黃光的大招，擋下或躲開，火苗就會變大；被直接打中就熄滅。長滿三級時，下一件裝備保底。"></i><i class="hp-label">HP</i><div class="hp-track"><div id="hp-fill" class="hp-fill"></div></div><span id="hp-text">0 / 0</span></div>
       <div id="hud-status" class="hud-status"></div>
     </header>
 

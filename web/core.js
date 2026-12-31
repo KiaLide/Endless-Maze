@@ -27,7 +27,18 @@ const ACCS = DATA.accessories;
 const ITEMS = Object.fromEntries(DATA.items.items.map(i => [i.id, i]));
 const MONS = DATA.monsters.monsters;
 
-function regionIdx(f) { return f > 50 ? 5 : Math.floor((f - 1) / 10); }
+// 地區：每局打亂前五區的順序（G.regionOrder），古堡固定第 51 層起；舊存檔沒有順序時用原本的順序
+function regionIdx(f) { if (f > 50) return 5; const i = Math.floor((f - 1) / 10); return G && G.regionOrder ? G.regionOrder[i] : i; }
+// 第 1 區只從幽暗森林、沉沒水道、冰封墓城抽（熔岩、深淵當開頭太難）；第一次玩固定幽暗森林；每日迷宮照日期
+const FIRST_REGIONS = [0, 1, 3];
+function rollRegionOrder(seed, firstPlay) {
+  const keep = RNG_S; reseed(hashSeed(seed, 'region'));
+  const first = firstPlay ? 0 : pick(FIRST_REGIONS);
+  const rest = [0, 1, 2, 3, 4].filter(r => r !== first);
+  for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+  RNG_S = keep;
+  return [first, ...rest];
+}
 function floorF(f) { return 1 + 0.1 * (f - 1); }
 // 技能解鎖：技能 1 開局就有，技能 2 通過第 3 層、絕招通過第 8 層
 const SKILL_UNLOCK = [0, 3, 8];
@@ -59,8 +70,13 @@ function newGame(name, cls, daily) {
     seenEv: {},           // 已遇過的事件（同類別遇完才重新洗牌）
     choiceMap: {},        // 抉擇事件每局重洗：哪些選項這局翻轉好壞
     steps: 0,
+    heat: 0,              // 火苗 0～3：擋下大招會長大，滿了下一件裝備保底
+    newLit: [],           // 這局圖鑑新點亮的（死亡畫面結算）
+    hl: null,             // 這局的高光
   };
   G.choiceMap = rollChoiceMap();
+  let firstPlay = false; try { firstPlay = !daily && !localStorage.getItem('em-played'); } catch (e) {}
+  G.regionOrder = rollRegionOrder(runSeed, firstPlay);
   G.hp = maxHp();
 }
 
@@ -120,6 +136,39 @@ function accClash(it, other) {
   return null;
 }
 // 新飾品會放進哪一格：空格、或唯一能換的那格；兩格都滿又沒有限制時回傳 null，由玩家選
+// ---------- 飾品共鳴：兩件特定飾品同時帶著，而且這個職業有效 ----------
+const resOk = r => hasAcc(r.a) && hasAcc(r.b) && (!r.cls || r.cls === G.cls);
+function resActive() { return G ? RESONANCES.filter(resOk) : []; }
+function resOn(id) { const r = RESONANCES.find(x => x.id === id); return !!r && !!G && resOk(r); }
+// 新飾品帶上後，會和身上哪一件共鳴（第二欄已開、不會被自動頂掉、不是已經帶著的）
+function resPartner(idx) {
+  if (!G || !G.slot2 || accList().some(a => a.idx === idx)) return null;
+  const name = ACCS[idx].name, tgt = accTarget({idx});
+  for (const r of RESONANCES) {
+    if (r.cls && r.cls !== G.cls) continue;
+    const other = r.a === name ? r.b : r.b === name ? r.a : null; if (!other) continue;
+    const k = ACC_SLOTS.find(s => G[s] && ACCS[G[s].idx].name === other);
+    if (k && k !== tgt) return {r, slot: k, other};
+  }
+  return null;
+}
+// 夥伴優先：身上有一件能共鳴、這組還沒發現過、夥伴這局還沒被送過 → 送一次（頭目寶物第一次抽、暗商的飾品格）
+// mark=false：先不記（暗商買下才算送過）
+function resGift(excl = [], mark = true) {
+  if (!G.slot2 && G.floor < 5) return null;
+  const worn = accList(), off = G.resGift || (G.resGift = []), c = [];
+  for (const r of RESONANCES) {
+    if (r.cls && r.cls !== G.cls) continue;
+    if (typeof codexHas === 'function' && codexHas('res', r.id)) continue;   // 發現過的照一般機率
+    for (const [have, want] of [[r.a, r.b], [r.b, r.a]]) {
+      if (!worn.some(a => ACCS[a.idx].name === have)) continue;
+      const i = ACCS.findIndex(a => a.name === want);
+      if (i >= 0 && !worn.some(a => a.idx === i) && !off.includes(i) && !excl.includes(i) && !c.includes(i)) c.push(i);
+    }
+  }
+  if (!c.length) return null;
+  const i = pick(c); if (mark) off.push(i); return i;
+}
 function accTarget(it) {
   const same = ACC_SLOTS.find(k => G[k] && G[k].idx === it.idx); if (same) return same;
   if (isGuardAcc(it)) { const k = ACC_SLOTS.find(k => G[k] && isGuardAcc(G[k]) && (k === 'acc' || G.slot2)); if (k) return k; }
@@ -242,6 +291,7 @@ function removeAt(idx, n = 1) {
 }
 // 合併重複的格子（舊存檔用），超過上限的換成金幣
 function normalizeInv() {
+  if (!(G.heat >= 0)) G.heat = 0; if (!Array.isArray(G.newLit)) G.newLit = []; if (!Array.isArray(G.resGift)) G.resGift = []; if (!Array.isArray(G.resOn)) G.resOn = [];   // 舊存檔沒有這些欄位
   const out = [];
   for (const s of G.inv) {
     const o = out.find(x => x.id === s.id);
@@ -288,14 +338,24 @@ function rollLoot(kind) {
 }
 function rollRoll() {
   let lo = 0.85;
-  if (G.dropFloor > 0) lo = 1.0;
+  if (G.dropFloor > 0 || G.heatOn) lo = 1.0;   // 事件的保底、滿火的保底
   return Math.round((lo + rnd() * (1.15 - lo)) * 100) / 100;
 }
+// 滿 3 級火苗：這次掉的裝備（頭目寶物三件都算）數值保底 100%，用掉後歸零
 function makeDrop(kind, loot) {
   if (!loot) loot = rollLoot(kind);
+  const hot = G.heat >= 3 && loot !== 'none' && loot !== 'item';
+  G.heatOn = hot;
+  const d = makeDrop0(kind, loot);
+  G.heatOn = false;
+  if (hot && d && d.type !== 'item') { d.heat = true; G.heat = 0; (d.options || [d]).forEach(o => { if (o.item) o.item.hot = 1; }); }   // hot：這件是火苗保底的（卡片上刻痕旁有小火苗；熔煉進去多亮一格）
+  return d;
+}
+function makeDrop0(kind, loot) {
   if (loot === 'boss') {   // 頭目：本職武器（階級 +1），或兩件本職飾品挑一件
     const pool = ownAccPool().filter(i => !accList().some(a => a.idx === i));
-    const a = pick(pool), b = pick(pool.filter(i => i !== a));
+    const a = pick(pool); let b = pick(pool.filter(i => i !== a));
+    const gift = resGift([a, b]); if (gift != null) b = gift;   // 夥伴優先：換掉其中一件
     return {type: 'boss', options: [{type: 'weapon', item: newWeapon(G.cls, dropTier('boss'))},
       {type: 'acc', item: {idx: a, roll: rollRoll()}}, {type: 'acc', item: {idx: b, roll: rollRoll()}}]};
   }
@@ -326,7 +386,9 @@ function smeltRoll(type, c) {
     while (r < SMELT_MAX - 1e-9 && accStats({...c, roll: r})[m] <= before) r = step(r + 0.01); }
   return r;
 }
-function smelt(type, slot) { const c = G[slot || type]; c.roll = smeltRoll(type, c); }
+function smelt(type, slot, nw) { const c = G[slot || type]; if (c.r0 == null) c.r0 = c.roll; c.roll = smeltRoll(type, c); if (nw && nw.hot && c.roll < SMELT_MAX - 1e-9) c.roll = smeltRoll(type, c); }   // 吃掉火苗保底的那件：多亮一格   // r0：掉落時的數值（刻痕暗金的部分）
+// 刻痕：固定 9 格，每格 5%，從 85% 到 130%
+const notchOf = r => clamp(Math.floor((r - 0.85) / 0.05 + 1e-6), 0, 9);
 // 道具售價基準（未乘樓層係數 F）；賣回給暗商為售價的 40%
 function itemBasePrice(id) {
   const it = ITEMS[id];
