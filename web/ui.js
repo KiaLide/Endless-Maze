@@ -445,7 +445,8 @@ function renderView() {
     vctx.save(); vctx.filter = 'brightness(0)';
     for (const [ddx, ddy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) vctx.drawImage(oc, 0, 0, ow, oh, ox + ddx, oy + ddy, ow, oh);
     vctx.restore();
-    if (E && (E.rank === '精英' || E.rank === '頭目')) { vctx.shadowColor = E.rank === '頭目' ? '#ffcc33' : '#ff3b3b'; vctx.shadowBlur = 10 + 4 * pulse; }
+    if (charging) { vctx.shadowColor = '#ffd34a'; vctx.shadowBlur = 10 + 6 * pulse; }   // 蓄力一律黃光，紅留給致命
+    else if (E && (E.rank === '精英' || E.rank === '頭目')) { vctx.shadowColor = E.rank === '頭目' ? '#ffcc33' : '#ff3b3b'; vctx.shadowBlur = 10 + 4 * pulse; }
     vctx.drawImage(oc, 0, 0, ow, oh, ox, oy, ow, oh);
     vctx.shadowBlur = 0;
     // 留一份怪物的樣子給碎裂用（被打閃白的那幾格不留，碎片才是怪物本來的顏色）
@@ -868,7 +869,7 @@ function renderCarousel(dir = 0) {
     <p class="desc">${c.desc}</p>
     <dl class="stats">${['hp', 'atk', 'def', 'spd', 'crit', 'eva'].map(k => `<div><dt>${STAT_NAMES[k]}</dt><dd class="pips" aria-label="${statPips(k, b[k])} / 5">${'<i class="on"></i>'.repeat(statPips(k, b[k]))}${'<i></i>'.repeat(5 - statPips(k, b[k]))}</dd></div>`).join('')}</dl>
     <p class="passive"><b>被動・${c.passive.name}</b>${PASSIVE_BRIEF[c.id] || c.passive.effect}</p>
-    <ul class="skills">${sk.map((s, i) => `<li><b>${s.name}</b><span>${unlockText(i)}</span></li>`).join('')}</ul>
+    <ul class="skills">${sk.map((s, i) => `<li><b>${s.name}</b><span>${i === 0 ? '開局就有' : i === 1 ? '冒險途中解鎖' : '走得更深才解鎖'}</span></li>`).join('')}</ul>
     <p class="wtype">武器：${c.weapon_type}</p>`;
   $('#car-rename').textContent = `冒險者：${playerName}　改名`;
 }
@@ -925,7 +926,7 @@ function hintOnce(key, text) {
 function hintPump() {
   const h = $('#hint-line'); if (!h) return;
   const mode = ($('#scr-game') || {dataset: {}}).dataset.mode, qi = hintQ.findIndex(q => !q.mode || q.mode === mode);
-  if (!hintCur && qi >= 0 && $('#modal').hidden) {
+  if (!hintCur && qi >= 0 && $('#modal').hidden && !scene.dying) {   // 擊殺演出播完才出提示
     hintCur = hintQ.splice(qi, 1)[0]; hintCur.shown = 0; hintActed = false;
     h.textContent = hintCur.text; h.hidden = false; AU.sfx('ding');
   }
@@ -2142,11 +2143,12 @@ function dnKind(u, text, cls, o) {
 }
 const DN_PX = {resist: 16, normal: 24, weak: 24, crit: 32, weakcrit: 32, brkhit: 32, brkword: 24, miss: 15, poison: 16, burn: 16, holy: 16, pain: 16, eheal: 16, reflect: 16, shield: 15, status: 15, res: 16, perfect: 24, dodge: 20, block: 20, heal: 16, pdot: 16, hurt: 24, ecrit: 32};
 const DN_MS = {resist: 900, normal: 1000, weak: 1100, crit: 1300, weakcrit: 1300, brkhit: 1400, brkword: 1200, miss: 800, poison: 900, burn: 900, holy: 900, pain: 900, eheal: 1000, reflect: 900, shield: 800, status: 1000, res: 1000, perfect: 1000, dodge: 1000, block: 1000, heal: 1000, pdot: 900, hurt: 1000, ecrit: 1200};
+let dnPerfectT = -1e9;
 function dnFloat(u, text, cls, o = {}) {
   const snd = {'落空': 'miss', '暈眩': 'clang', '連擊中斷': 'comboBreak'}[text];
   if (snd) AU.sfx(snd);
   if (text === '破防！') AU.sfx('shatter', {duck: o.duck !== false});
-  if (text === '完美防禦') AU.sfx('perfect');
+  if (text === '完美防禦') { AU.sfx('perfect'); dnPerfectT = performance.now(); }
   const box = $('#floats'); if (!box) return;
   const k = dnKind(u, text, cls, o);
   let {lane, kind} = k;
@@ -2158,7 +2160,7 @@ function dnFloat(u, text, cls, o = {}) {
   if (kind === 'heal') {
     const amt = +String(text).replace('+', '') || 0;
     if (u.maxHp && amt >= u.maxHp * 0.1) { cl.push('hb'); px = 24; }
-    if (u.isP) AU.sfx(px > 16 ? 'heal' : 'healSoft');
+    if (u.isP) { const s = px > 16 ? 'heal' : 'healSoft'; if (now - dnPerfectT < 150) setTimeout(() => AU.sfx(s), 90); else AU.sfx(s); }   // 跟完美防禦聲錯開一點
     // 吸血：300ms 內的回復合併成一個數字
     const last = DN.P.find(x => x.kind === 'heal' && now - x.t < 300);
     if (last && amt) { last.amt += amt; last.inner.textContent = '+' + dnNum(last.amt); return; }
@@ -2166,6 +2168,7 @@ function dnFloat(u, text, cls, o = {}) {
   }
   if (kind === 'hurt' && ((u.maxHp && +text >= u.maxHp * 0.25) || o.heavy)) { cl.push('hb'); px = 32; ms = 1200; }
   if (kind === 'eheal') label = '+' + dnNum(String(text).replace('+', ''));
+  if (isNum && (kind === 'hurt' || kind === 'ecrit' || kind === 'pdot')) label = '-' + label;   // 自己扣血一律帶負號，不會看成打在怪物身上
   if (kind === 'crit' || kind === 'weakcrit') label += '!';
   if (o.kill) { cl.push('kill'); px += 8; ms = 1100; }
   if (o.onbrk && kind === 'normal') cl.push('onbrk');
@@ -2450,7 +2453,7 @@ const UI = {
     for (let yy = 0; yy < b.oh; yy += 4) for (let xx = 0; xx < b.ow; xx += 4) {
       if (px) { const i = ((Math.min(b.oh - 1, yy + 2)) * snap.width + Math.min(b.ow - 1, xx + 2)) * 4 + 3; if (px[i] < 40) continue; }
       const dx = xx - cx, dy = yy - cy;
-      blocks.push({sx: xx, sy: yy, x: b.ox + xx, y: b.oy + yy, vx: dx * 0.03 + (Math.random() - 0.5) * 0.8, vy: (boss ? 0.2 : -0.6) + dy * 0.01 - Math.random() * (boss ? 0.2 : 0.8), g: boss ? 0.05 : 0.12});
+      blocks.push({sx: xx, sy: yy, x: b.ox + xx, y: b.oy + yy, vx: dx * (boss ? 0.015 : 0.03) + (Math.random() - 0.5) * (boss ? 0.5 : 0.8), vy: (boss ? 0.2 : -0.6) + dy * 0.01 - Math.random() * (boss ? 0.2 : 0.8), g: boss ? 0.08 : 0.12});   // 頭目碎塊多數往下掉、留在怪物附近
     }
     scene.blocks = blocks; scene.dying = {t0: scene.clock, dur: boss ? 900 : 450, snap};
     scene.monDead = 1;
