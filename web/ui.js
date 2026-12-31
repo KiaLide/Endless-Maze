@@ -580,7 +580,7 @@ function heatFx(k) {
   if (k === 'out') {   // 熄滅：灰煙，不閃紅、不出聲
     el.dataset.busy = 1; el.dataset.lv = 0; el.innerHTML = smokeSvg(); el.classList.add('smoke');
     setTimeout(() => { el.classList.remove('smoke'); delete el.dataset.busy; renderHeat(true); }, 500);
-    hintOnce('heatout', '被大招直接打中，火苗熄了');
+    hintSoon('heatout', '被大招直接打中，火苗熄了');
     return Promise.resolve();
   }
   if (k === 'up') { renderHeat(true); el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); AU.sfx('heatUp', {lv: G.heat}); return Promise.resolve(); }
@@ -1572,7 +1572,7 @@ async function gameOver(mon) {
     <span class="ov-end">${monPreview(endMon, 32, false)}<small>${end}</small></span></div>`;
   // 高光＋新點亮
   const lit = (G.newLit || []).slice(0, 5), more = (G.newLit || []).length > 5;
-  const hl = G.hl ? `<span class="ov-hl">${G.hl.k === 'res' ? chainIco() : iconOf(G.hl.icon, fitScale(G.hl.icon.split('#')[0], 20))}<span>${esc(G.hl.text)}</span></span>` : '';
+  const hl = G.hl ? `<span class="ov-hl">${G.hl.k === 'res' ? chainIco() : iconOf(G.hl.icon, fitScale(G.hl.icon.split('#')[0], 20))}<span style="color:${{myth: RARITY_COLOR['神話'], legend: RARITY_COLOR['傳說'], res: '#5fe0c8', boss: '#ffd34a'}[G.hl.k] || ''}">${esc(G.hl.text)}</span></span>` : '';
   const nl = lit.length ? `<span class="ov-lit">${lit.map(k => iconOf(k, fitScale(k.split('#')[0], 20))).join('')}${more ? '<b>…</b>' : ''}</span>` : '';
   const row = hl || nl ? `<div class="ov-row">${hl}${hl && nl ? '<i class="ov-sep"></i>' : ''}${nl}</div>` : '';
   const done = modal(`<div class="banner over"><h2>倒下了</h2><p class="cause">被${esc(mon.name)}的${esc(cause)}打倒</p>${bossBar}

@@ -641,9 +641,10 @@ small.pick-need { font-size: .8em; }
 
 /* 還沒發現的共鳴：卡片右上角 3×3 青綠十字，1.2 秒閃一次 */
 .cmp-card, .shop-item, .acc-new { position: relative; }
-.cmp-card:has(.res-line.q)::after, .pick-card:has(.res-line.q)::after, .shop-item:has(.res-line.q)::after, .acc-new:has(.res-line.q)::after {
+.cmp-card:has(.res-line.q)::before, .pick-card:has(.res-line.q)::before, .shop-item:has(.res-line.q)::before, .acc-new:has(.res-line.q)::before {
   content: ""; position: absolute; top: 5px; right: 5px; width: 9px; height: 9px; pointer-events: none;
   background: linear-gradient(#5fe0c8, #5fe0c8) center / 3px 9px no-repeat, linear-gradient(#5fe0c8, #5fe0c8) center / 9px 3px no-repeat;
   animation: qSpark 1.2s steps(1) infinite; }
 @keyframes qSpark { 0%, 70% { opacity: 0; } 72%, 100% { opacity: 1; } }
 .cx-res li.off b { color: #5a4e6a; }
+.pick-card.on::before { display: none; }
