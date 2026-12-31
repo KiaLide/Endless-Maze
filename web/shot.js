@@ -10,11 +10,13 @@
   if (sc === 'hud') { setup('rogue', 17); G.slot2 = true; G.heat = 2; G.acc = {idx: A('影刃耳環'), roll: 1}; G.acc2 = {idx: A('煙霧戒指'), roll: 1}; G.hp = Math.round(maxHp() * 0.7); refreshHud(); return; }
   if (sc === 'heat3') { setup('rogue', 17); G.heat = 3; refreshHud(); later(() => UI.heatFx('up'), 300); return; }
   if (sc === 'resban') { setup('swordsman', 12); G.slot2 = true; G.acc = {idx: A('雙刃徽章'), roll: 1}; G.acc2 = {idx: A('破軍護符'), roll: 1}; refreshHud(); return; }
+  if (sc === 'glowr') { setup('swordsman', 12); G.slot2 = true; G.acc = {idx: A('雙刃徽章'), roll: 1}; refreshHud(); slow(); dropGlow({type: 'acc', item: {idx: A('破軍護符'), roll: 1}}); return; }
   if (sc === 'respick') { setup('swordsman', 12); G.slot2 = true; G.acc = {idx: A('雙刃徽章'), roll: 1}; G.acc2 = null; refreshHud(); await takeDrop({type: 'acc', item: {idx: A('破軍護符'), roll: 1.05}}, '擊敗了敵人'); return; }
   if (sc === 'reroll') { setup('knight', 10); G.slot2 = false; G.gold = 420; G.acc = {idx: A('城塞之心'), roll: 1}; refreshHud(); const d = makeDrop('boss', 'boss'); d.gold = 135; await takeBossDrop(d, '打倒了頭目！'); return; }
   if (sc === 'rerolled') { setup('knight', 10); G.slot2 = false; G.gold = 420; G.acc = {idx: A('城塞之心'), roll: 1}; refreshHud(); const d = makeDrop('boss', 'boss'); d.gold = 135; later(() => document.querySelector('[data-reroll]').click(), 900); await takeBossDrop(d, '打倒了頭目！'); return; }
-  if (sc === 'glow') { setup('wizard', 26); refreshHud(); window.__fast = false; const d = {type: 'weapon', item: {cls: 'wizard', tier: 16, roll: 1.1}}; await dropGlow(d); return; }
-  if (sc === 'glowm') { setup('wizard', 38); refreshHud(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 20, roll: 1.1, myth: true}}; dropGlow(d); return; }
+  const slow = () => { const n0 = performance.now(), pn = performance.now.bind(performance); performance.now = () => n0 + (pn() - n0) / 12; window.sleep && (window.sleep = ms => new Promise(r => setTimeout(r, ms * 12))); };
+  if (sc === 'glow') { setup('wizard', 26); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 16, roll: 1.1}}; await dropGlow(d); return; }
+  if (sc === 'glowm') { setup('wizard', 38); refreshHud(); slow(); const d = {type: 'weapon', item: {cls: 'wizard', tier: 20, roll: 1.1, myth: true}}; dropGlow(d); return; }
   if (sc === 'clear') { setup('ranger', 10); refreshHud(); await floorClear(); return; }
   if (sc === 'clear2') { setup('ranger', 13); refreshHud(); await floorClear(); return; }
   if (sc === 'death') { setup('monk', 24); G.hl = null; noteHl('legend', 'misc:acc' + A('氣功手環'), '拿到傳說飾品「氣功手環」'); G.newLit = ['mon:' + MONS[3].name, 'mon:' + MONS[7].name, 'misc:acc' + A('氣功手環')]; G.hp = 0; await gameOver(Object.assign({}, MONS.find(m => m.rank === '基本' && m.region === MONS[30].region) || MONS[30])); return; }
